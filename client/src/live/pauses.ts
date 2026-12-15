@@ -36,6 +36,10 @@ export const TALK_PAUSES: PauseOptions = { pauseMs: 1300, maxStretchMs: 20000, d
 // has one loud 100 ms frame between quiet ones (0.07 0.30 0.03 0.50 0.05 1.97 0.12 of his level); the loud-frames-in-a-row
 // rule took it for a knock, no cut came after 21.3 s and the fath was never asked (0 of 4 live runs, deployed 3 of 3).
 // A lost «افتح» costs more than the false «أعد» it saves; to turn it on again, that rule must let such a word through.
+// 12-16 (LINE16, archive/campaign-2026-12-16/W-LINE16.md): `onsetMs` below lets that word through (it was lost because
+// its first loud frame, under `k` of his level, was no voice of his: 200 ms of voice left, 300 make a stretch). Over
+// the 17 «افتح» the app obeyed in his 47 recorded sessions, each cut at 16 frame phases: off 267 of 272 cut, the rule
+// of 12-15 234, now 263 (the 9 left are one request at 0.4 of his level, cut ≤ 0.6 s later in every build).
 export const NOISE = {
   on: false,
   // His own level: a slow log-average of the loud frames from the third in a row on (a knock teaches nothing), about
@@ -62,6 +66,13 @@ export const NOISE = {
   hangMs: 1500,
   // Lone loud frames this far apart (knocks) do not add up to «voice worth judging».
   sparseMs: 1000,
+  // The soft start of his word: loud frames under `k` of his level, with no voice of his before them, are his when the
+  // same sound (no more than `onsetMs` of them, and of quiet inside it) then rises over `k`. His «افتح» of 11-26 23:30, as the
+  // phone's noise suppression left it, is three loud frames with a quiet one between each, at 0.30, 0.50 and 1.97 of
+  // his level: the first was no voice of his, 200 ms were left where 300 make a stretch, no cut came and the fath was
+  // never asked (L1, 12-15; the same for his «افتح» of 11-27 20:48 at 525 s and of 11-23 07:47 at 477 s). A far
+  // voice or a rustle that never rises over `k` is still nothing. 0: such frames never count (the rule of 12-15).
+  onsetMs: 300,
   // After a cut made at a short dip (a long stretch), voice that is back within `joinMs` of his last sound is the rest
   // of the same phrase: `tailMs` of it is enough to be cut at his pause (300 ms were asked, so a last syllable or two
   // stayed uncut until his next phrase, or until a noise in the room added the missing 100 ms).
@@ -83,6 +94,7 @@ export class PauseSegmenter {
   private run = 0; // loud frames in a row
   private best = 0; // the longest such run among the frames counted in voicedMs
   private sinceOwn = 0; // ms since the last frame at his own level
+  private soft = 0; // ms of loud frames under the gate, not counted: his word may be starting (NOISE.onsetMs)
   private need = 300; // ms of voice that make this stretch worth judging
   private dipped = false; // the last cut was made at a short dip, and no voice has come since
   private recent = new Float32Array(30).fill(1); // the RMS of the last 3 s of frames
@@ -122,13 +134,18 @@ export class PauseSegmenter {
       if (this.sinceOwn <= NOISE.hangMs) {
         this.voicedMs += ms;
         this.best = Math.max(this.best, this.run);
-      }
+        // the sound has risen to his level: its soft start was his word's (a longer one under his level is a far voice
+        // that his level, which follows any lasting sound, has come down to: counted from here on, as before)
+        if (this.soft <= NOISE.onsetMs) this.voicedMs += this.soft;
+        this.soft = 0;
+      } else if (NOISE.onsetMs > 0) this.soft += ms;
       this.silentMs = 0;
       return false;
     }
     this.run = 0;
     this.sinceOwn += ms;
     this.silentMs += ms;
+    if (this.silentMs > NOISE.onsetMs) this.soft = 0;
     if (this.voicedMs < this.need) {
       // nothing worth judging yet; and lone loud frames a second apart are knocks, not one voice
       if (NOISE.on && this.voicedMs && this.best < 2 && this.silentMs >= NOISE.sparseMs) this.voicedMs = 0;
@@ -141,6 +158,7 @@ export class PauseSegmenter {
       this.need = 300;
       this.voicedMs = 0;
       this.best = 0;
+      this.soft = 0;
       this.stretchMs = 0;
       return true;
     }
