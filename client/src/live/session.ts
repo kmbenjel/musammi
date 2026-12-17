@@ -626,6 +626,9 @@ const HEAD_DIP_MS = 500;
 // «افتح» with no place known yet (fathNowhere): the teacher says this, and only this. The ring's own words while no place
 // is known («صوتك يصلني · لم أحدّد موضعك بعد», App.tsx): a fixed line of the app's, not a phrase of the model's.
 export const NO_PLACE_LINE = 'لم أحدّد موضعك بعد';
+// Said only for the bare request (FATH_ONLY) when no place is known at all (tracker.current() empty), and only once the
+// stretch has had this long to bring its other words («افتح سورة الملك» is a request to open a surah: RV17 F1).
+const NOWHERE_SETTLE_MS = 600;
 const AFTER_CLIP_MS = 4000; // after the recorded fath the model may still whisper it: not played
 // The fath played over him and his words were lost (12-15 21:25 s3, 13.9–17.6 s: his loud «أنزله بعلمه والملائكة
 // يشهدون» under the clip, no line and no tracker step came of it, the clip ran on to his tap at 23 s; T1-sessions-1215
@@ -1042,6 +1045,7 @@ export class RecitationSession {
   private fathClip = false; // the recorded fath is playing: the turn stays closed and the mic goes nowhere
   private fathClipEnd = 0;
   private nowhereOf = -1; // (fathNowhere) the stretch whose «افتح» with no place was answered
+  private nowhereWait: { of: number; timer: ReturnType<typeof setTimeout> } | null = null; // (fathNowhere) the line waiting for the stretch to settle
   // (FATH_OVER) the frames of the clip playing now: ms since it began, mic/clip ratios, his frames, the last `keep` frames
   private over: { ms: number; ratios: number[]; his: boolean[]; frames: string[]; voiced: boolean[] } | null = null;
   private overCut = -2; // (FATH_OVER) cutCount when his voice stopped the last fath clip
@@ -3618,7 +3622,26 @@ export class RecitationSession {
    *  stretch (thinFath: the transcription may have made the word up), nor in salat, nor over a recording. */
   private fathNowhere() {
     if (this.stopped || this.praying || this.fathClip || this.mushafAudio || this.myVoice) return;
-    const of = this.cutCount + (!this.closing && this.stretchVoiced > 0 ? 1 : 0);
+    const of = this.stretchOf();
+    if (this.nowhereOf === of || this.nowhereWait?.of === of) return;
+    // (RV17 F1) the stretch's words come in pieces: «افتح» may be the head of «افتح سورة الملك». The line waits
+    // NOWHERE_SETTLE_MS for the rest of the stretch; any word other than the bare request takes it back (in handle).
+    // Only the no-place line waits: no fath and no «أعِد» is ever asked here.
+    const timer = setTimeout(() => {
+      if (this.nowhereWait?.of !== of) return;
+      this.nowhereWait = null;
+      if (this.stopped || this.praying || this.fathClip || this.mushafAudio || this.myVoice || this.tracker.current() || this.exam) return;
+      this.nowhereSay(of);
+    }, NOWHERE_SETTLE_MS);
+    this.nowhereWait = { of, timer };
+  }
+
+  /** The stretch new words belong to: the one cut last while the turn is held, else the one he is in. */
+  private stretchOf(): number {
+    return this.cutCount + (!this.closing && this.stretchVoiced > 0 ? 1 : 0);
+  }
+
+  private nowhereSay(of: number) {
     if (this.nowhereOf === of) return;
     this.nowhereOf = of;
     const { thin } = this.thinFath();
@@ -4361,7 +4384,14 @@ export class RecitationSession {
               this.lapseSent = false;
               this.askFath('طلب القارئ الفتح');
             }
-          } else this.fathNowhere();
+          } else if (FATH_ONLY.test(plain(this.you).trim()) && !this.tracker.current()) this.fathNowhere();
+        }
+        // (RV17 F1) «افتح» came first, and more words of the same stretch follow («افتح سورة الملك»): a request to open
+        // a place, the model's to answer with open_mushaf. The fixed no-place line waiting for the stretch to settle is
+        // not sent.
+        if (this.nowhereWait && this.nowhereWait.of === this.stretchOf() && !FATH_ONLY.test(plain(this.you).trim())) {
+          clearTimeout(this.nowhereWait.timer);
+          this.nowhereWait = null;
         }
         // talk, not recitation: under half its words followed (a stray «ما» or «قلت» is in the mushaf too)
         const talk = this.tracker.matched - this.youMatched <= Math.floor(youWords / 2);

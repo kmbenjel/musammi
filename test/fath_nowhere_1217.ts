@@ -22,10 +22,10 @@ const check = (label: string, ok: boolean, info: unknown = '') => {
   fails += +!ok;
 };
 
-function session(opts: { resume?: boolean; praying?: boolean } = {}) {
+function session(opts: { resume?: boolean | { s: number; a: number; w: number }; praying?: boolean } = {}) {
   const events: string[] = [];
   const ev: any = new Proxy({}, { get: (_t, k) => (k === 'onEvent' ? (e: string) => events.push(e) : () => {}) });
-  const s: any = new S.RecitationSession({ mushaf, resume: opts.resume ? { riwaya: 'warsh', s: 6, a: 19, w: 0, ago: 1 } : undefined } as any, ev);
+  const s: any = new S.RecitationSession({ mushaf, resume: opts.resume ? { riwaya: 'warsh', ...(opts.resume === true ? { s: 6, a: 19, w: 0 } : opts.resume), ago: 1 } : undefined } as any, ev);
   const notes: string[] = [];
   s.ws = { readyState: 1, bufferedAmount: 0, send: (x: string) => { const o = JSON.parse(x); if (o.realtimeInput?.text) notes.push(o.realtimeInput.text); }, close() {} };
   s.ready = true;
@@ -45,15 +45,42 @@ function session(opts: { resume?: boolean; praying?: boolean } = {}) {
   return { s, events, notes, say, fath: () => fath };
 }
 
+// (RV17 F1) the line waits for the stretch to settle (its words come in pieces): checks look after NOWHERE_SETTLE_MS
+const settle = () => new Promise((r) => setTimeout(r, 700));
+// «افتح سورة …» before he is placed is a request to open a surah (the model's open_mushaf), not «افتح» with no place
+for (const said of ['افتح سورة الملك', 'افتح سورة البقرة من الآية عشرة', 'افتح لي سورة يس']) {
+  const { notes, say, events } = session();
+  say(said);
+  await settle();
+  check(`RV17 F1: «${said}» at a cold start: no fixed line`, !notes.some((n) => n.includes(`«${LINE}»`)), events);
+}
+{
+  // …nor when the request comes in pieces, «افتح» first
+  const { notes, say, events } = session();
+  say('افتح');
+  say(' سورة الملك');
+  await settle();
+  check('RV17 F1: «افتح» + « سورة الملك» in two pieces: no fixed line', !notes.some((n) => n.includes(`«${LINE}»`)), events);
+}
+{
+  // a known place on an ayah's first word (at() = 0, nothing kept behind): no false «I have not found your place»
+  const { s, notes, say, events } = session({ resume: { s: 67, a: 1, w: 0 } });
+  check('resumed at 67:1 w0: at() is 0 but the place is known', s.tracker.at() === 0 && !!s.tracker.current(), s.tracker.at());
+  say('افتح');
+  await settle();
+  check('RV17 F1: «افتح» at 67:1 w0: no fixed line', !notes.some((n) => n.includes(`«${LINE}»`)), events);
+}
 {
   const { s, notes, events, say } = session();
   check('cold start: no place known', !(s.tracker.at() > 0));
   say('افتح');
+  await settle();
   const told = notes.filter((n) => n.includes(`«${LINE}»`));
   check('«افتح» with no place: the teacher is told to say the fixed line', told.length === 1, { notes, events });
   check('…a fixed line, said as it is and nothing else', told.length === 1 && /قل هذه الجملة وحدها كما هي، ثم اسكت/.test(told[0]), told);
   check('…and the event names it', events.some((e) => e === `fath asked with no place known: «${LINE}»`), events);
   say(' افتح');
+  await settle();
   check('…once for the stretch (its words come in pieces)', notes.filter((n) => n.includes(`«${LINE}»`)).length === 1, notes);
 }
 {
@@ -64,11 +91,13 @@ function session(opts: { resume?: boolean; praying?: boolean } = {}) {
 {
   const { notes, say } = session();
   say('قل أي شيء أكبر شهادة قل الله شهيد بيني وبينكم وأوحي إلي هذا القرآن');
+  await settle();
   check('recitation with no place: no line', !notes.some((n) => n.includes(`«${LINE}»`)), notes);
 }
 {
   const { notes, say } = session({ praying: true });
   say('افتح');
+  await settle();
   check('in salat: no line', !notes.some((n) => n.includes(`«${LINE}»`)), notes);
 }
 console.log(fails ? `${fails} FAILED` : 'all OK');
