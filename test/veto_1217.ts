@@ -9,7 +9,7 @@
 // Build: client/node_modules/.bin/esbuild test/veto_1217.ts --bundle --platform=node --format=esm --outfile=/tmp/hw/veto.mjs
 // Run:   node /tmp/hw/veto.mjs   (from the repo root; exit 1 on a failure)
 import { readFileSync } from 'node:fs';
-import { EAR_VETO, secondOpinion } from '../client/src/live/ear';
+import { EAR_VETO, detectorSpelling, secondOpinion } from '../client/src/live/ear';
 import { PositionTracker, rangeFrom } from '../client/src/live/reference';
 const R = 'client/public/riwayat/warsh/';
 const j = (f: string) => JSON.parse(readFileSync(R + f, 'utf8'));
@@ -44,8 +44,15 @@ function cases(on: boolean) {
   o = opinion([32, 24, 2], ['أئمتي يهدون بأمرنا لما صبروا وكانوا بآيات'], 'ائمتي يهدون بامرنا لما صبروا وكانوا باياتنا يوقنون.');
   check('1 control: the live transcript too wrote «أئمتي» (not the mushaf\'s word): not right' + tag, !o.right, o);
   // ── 2. r19-samii, 26:216 «فَتَوَكَّلْ عَلَى اَ۬لْعَزِيزِ اِ۬لرَّحِيمِ» ───────────────────────────────────────────────────────
+  o = opinion([26, 216, 0], ['توكل على العزيز الرحيم.'], 'توكل على العزيز الرحيم.', () => ({ headDip: true }));
+  check('2 «توكل» for «فتوكل» at the head, as the live transcript wrote it, the cut before a dip in his voice: read right' + tag, ok(o), o);
+  // (RV17 F2) after a real pause no cut took the letter: the «ف» he left out is his slip, and keeps its «أعِد»
   o = opinion([26, 216, 0], ['توكل على العزيز الرحيم.'], 'توكل على العزيز الرحيم.');
-  check('2 «توكل» for «فتوكل» at the head, as the live transcript wrote it: read right' + tag, ok(o), o);
+  check('RV17 F2: «توكل» for «فتوكل», the cut before NOT a dip: not right', !o.right, o);
+  o = opinion([110, 3, 0], ['سبح بحمد ربك واستغفره'], 'سبح بحمد ربك واستغفره انه كان توابا');
+  check('RV17 F2: 110:3 «سبح» for «فسبح» in both hearings, after a pause (his dropped «ف»): not right', !o.right, o);
+  o = opinion([110, 3, 0], ['سبح بحمد ربك واستغفره'], 'سبح بحمد ربك واستغفره انه كان توابا', () => ({ headDip: false }));
+  check('RV17 F2: 110:3 «سبح», headDip false given: not right', !o.right, o);
   o = opinion([26, 216, 0], ['وتوكل على العزيز الرحيم.'], 'وتوكل على العزيز الرحيم.');
   check('2 control: Hafs\'s «وتوكل»: not right' + tag, !o.right, o);
   o = opinion([26, 216, 0], ['فتوكل على العزيز الرحيم.'], 'توكل على العزيز الرحيم.');
@@ -53,6 +60,11 @@ function cases(on: boolean) {
   // ── 3. f5-amman, 27:64 «…وَيَجْعَلُكُمْ خُلَفَآءَ اَ۬لَارْضِۖ أَ۟لَٰهٞ مَّعَ اَ۬للَّهِۖ» ───────────────────────────────────────────
   o = opinion([27, 64, 7], ['أو يجعل', 'أإله مع الله؟'], 'واويجعلكم خلفاء الارض االه مع الله');
   check('3 «واويجعلكم» («وا… ويجعلكم») at the head: read right' + tag, ok(o), o);
+  // (RV17 F2) one letter more that is the word's own head letter, «و» or «ف»: an added conjunction, his slip
+  o = opinion([75, 22, 0], ['ووجوه يومئذ ناضرة إلى ربها ناظرة'], 'ووجوه يومئذ ناضره الى ربها ناظره');
+  check('RV17 F2: «ووجوه» for 75:22 «وجوه» (a «و» added): not right', !o.right, o);
+  o = opinion([75, 22, 0], ['ووجوه يومئذ ناضرة إلى ربها ناظرة'], 'ووجوه يومئذ ناضره الى ربها ناظره', () => ({ headDip: true }));
+  check('RV17 F2: «ووجوه» for «وجوه», even after a dip: not right', !o.right, o);
   o = opinion([26, 24, 0], ['وقال لمن حوله ألا تستمعون'], 'وقال لمن حوله الا تستمعون');
   check('3 control: «وقال» for «قال» at the head (a «و» added, no head of the word): not right' + tag, !o.right, o);
   // ── 4. w27-athqal, 29:11 «…لِلذِينَ ءَامَنُواْ اُ۪تَّبِعُواْ سَبِيلَنَا وَلْنَحْمِلْ خَطَٰيٰ۪كُمْۖ» ──────────────────────────────────
@@ -65,6 +77,14 @@ function cases(on: boolean) {
   o = opinion([29, 11, 5], ['سبيلنا', 'ولنحت الخطاياكم.'], 'سبيلنا ولنحمل خطاياهم', (k) => ({ headHeard: [k] }));
   check('4 control: with a witness, a word said wrong after it («خطاياهم»): not right' + tag, !o.right, o);
 }
+
+// (RV17 F2) rule 3 alone: one letter more, the word's own head «و»/«ف» (an added conjunction), is no stutter; a head
+// said again as a syllable of its own («وا… ويجعلكم») is
+check('RV17 F2: detectorSpelling «ووجوه» for «وجوه» (an added «و»): false', !detectorSpelling('ووجوه', 'وجوه', '', true, false, '', true), '');
+check('RV17 F2: detectorSpelling «ففسبح» for «فسبح» (an added «ف»): false', !detectorSpelling('ففسبح', 'فسبح', '', true, false, '', true), '');
+check('RV17 F2: detectorSpelling «واويجعلكم» for «ويجعلكم» (the head said again): true', detectorSpelling('واويجعلكم', 'ويجعلكم', '', true, false, ''), '');
+check('RV17 F2: detectorSpelling «سبح» for «فسبح», no dip before the window: false', !detectorSpelling('سبح', 'فسبح', '', true, false, 'سبح'), '');
+check('RV17 F2: detectorSpelling «سبح» for «فسبح», a dip before the window: true', detectorSpelling('سبح', 'فسبح', '', true, false, 'سبح', true), '');
 
 EAR_VETO.detector = true;
 cases(true);

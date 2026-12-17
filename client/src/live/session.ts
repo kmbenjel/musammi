@@ -3441,7 +3441,11 @@ export class RecitationSession {
     const now = joinLetters(normalizeTranscript(e.heard.text)).split(' ').filter(Boolean);
     const inside = win.slice(0, -1).map((c) => joinLetters(normalizeTranscript(c.ear?.heard?.text ?? '')).split(' ').filter(Boolean));
     const headHeard = [at0, at0 + 1].filter((k) => earlier.some((ws) => t.endsThrough(ws, k)) || inside.some((ws) => t.holdsBefore(ws, k, now)));
-    const o = secondOpinion(t.ayat, this.deps.mushaf.diffs, at0, e.heard.text, first, { strict: this.praying, dip: this.tracker.dip, pairs: mushafPairs(this.deps.mushaf.quran), headHeard });
+    // (RV17 F2) the cut before the window fell inside his voice (his voice back within HEAD_DIP_MS): only there can the
+    // window's audio have begun inside its head word (ear.ts detectorSpelling, the head letter lost at the cut)
+    const cutBefore = mine[from - 1];
+    const headDip = !!cutBefore?.voiced && (cutBefore.quiet ?? Infinity) <= HEAD_DIP_MS;
+    const o = secondOpinion(t.ayat, this.deps.mushaf.diffs, at0, e.heard.text, first, { strict: this.praying, dip: this.tracker.dip, pairs: mushafPairs(this.deps.mushaf.quran), headHeard, headDip });
     // It read its window right, and words of the mushaf were left out just before the window (30 s back at most), never
     // read since, in no stretch it heard: the «أعِد» may be for them, and it is not this reading's to take back (J5 M3).
     if (o.right) {
