@@ -18,7 +18,7 @@
 // (`earWould`), but no «أعِد» is dropped for it, so the run stays comparable with one that has no ear.
 import { readFileSync, appendFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { RecitationSession } from '../../client/src/live/session';
+import { RecitationSession, SPEED } from '../../client/src/live/session';
 import { SALAT_GAIN } from '../../client/src/live/quiet';
 import { NOISE } from '../../client/src/live/pauses';
 import { mintEarToken, mintToken } from '../../client/src/live/token';
@@ -35,6 +35,8 @@ writeFileSync(OUT, '');
 const MODEL = process.env.MODEL || 'gemini-3.8-live';
 // NOISE='{"on":false}' (or any of pauses.ts NOISE's fields): the segmenter's noise rules for this run
 if (process.env.NOISE) Object.assign(NOISE, JSON.parse(process.env.NOISE));
+// SPEED='{"earlyCut":false,"earlyReopen":false}' (session.ts SPEED's fields): the speed knobs for this run
+if (process.env.SPEED) Object.assign(SPEED, JSON.parse(process.env.SPEED));
 
 function loadRiwaya(k: string) {
   const dir = `${PUB}/riwayat/${k}/`;

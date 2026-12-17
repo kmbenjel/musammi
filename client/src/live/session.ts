@@ -387,6 +387,15 @@ const PROBE_VOICE_MS = 10_000, PROBE_WORDS = 4;
 // of Shu'ba read to the Warsh teacher, which never said «أعِد»: mute too).
 const MUTE_CUTS = 20, MUTE_MS = 120_000, MUTE_TRIES = 2;
 const FIRST_TALK_MS = 6000;
+// Speed knobs (P4 «For the lead», 12-17). earlyCut: until a word of his has been followed in the mushaf (he is not placed
+// yet), a stretch that holds FIRST_VOICE_MS of his voice is cut at its first breath of a recitation pause (300 ms), also
+// after the model's first answer. 12-07 00:34 («انتظار طويل»): his greeting answered, then 80:1-7 recited for 14 s with
+// two 400 ms breaths and no quiet of 500 ms, so nothing was cut, written or judged until 24-26 s (FIRST_TALK_MS's 500 ms
+// dip, which held only until the first server message, would not have cut it either). With it, the cut falls at his
+// breath at ~18 s. Its voice is counted, not the stretch's time: a request said after a silence is not cut for it. Off:
+// as before. A spoken request with more than 6 s of voice may be cut at a breath.
+const FIRST_VOICE_MS = 6000;
+export const SPEED = { earlyCut: true };
 const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the mic is not reaching Google
 // …stretches that held his voice: UNHEARD_HIS_MS of it at UNHEARD_HIS of his own level or over (any voice while that is
 // not known). Four cuts of near silence (12-15 21:25, 57-68 s, lvl ≤ 0.005, mic max 0.034, his level 0.050) put
@@ -2579,6 +2588,8 @@ export class RecitationSession {
     // Before anything was heard he may talk or recite: talk pauses, but a stretch is cut at its first 500 ms dip after
     // 6 s, not 20 (11-09 campaign: every cold start's first transcript came at ~20 s, isti'adha, basmala and ayat in one)
     this.seg.talkMaxMs = this.lastAliveAt || this.reciting ? 0 : FIRST_TALK_MS;
+    // (SPEED.earlyCut: until he is placed, 6 s of his voice in a stretch, then his first breath ends it)
+    this.seg.talkVoiceMs = SPEED.earlyCut && !this.everFollowed ? FIRST_VOICE_MS : 0;
     // A long answer is playing: its echo must not open or close a stretch. A short remark («أعد») is not concerned,
     // so recitation over it is judged at once.
     const deaf = this.longAnswer();

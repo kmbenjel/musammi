@@ -78,6 +78,7 @@ export class PauseSegmenter {
   speaking = false;
   talking = false; // set by the session: the current speech is conversation, not recitation
   talkMaxMs = 0; // set by the session: a shorter talk stretch while nothing has been heard yet (0: the talk options')
+  talkVoiceMs = 0; // set by the session (SPEED.earlyCut): a talk stretch with this much voice is cut at a recitation pause (0: never)
   private own = 0; // his own level: the log of the slow average RMS of his voice (NOISE), over `ownN` frames
   private ownN = 0;
   private run = 0; // loud frames in a row
@@ -135,9 +136,12 @@ export class PauseSegmenter {
       return false;
     }
     const o = this.talking ? (this.talkMaxMs ? { ...this.talkOpts, maxStretchMs: this.talkMaxMs } : this.talkOpts) : this.opts;
-    const limit = this.stretchMs > o.maxStretchMs && !(NOISE.quietPause && !this.talking && this.line < 0.012) ? o.dipMs : o.pauseMs;
+    let limit = this.stretchMs > o.maxStretchMs && !(NOISE.quietPause && !this.talking && this.line < 0.012) ? o.dipMs : o.pauseMs;
+    // (talkVoiceMs: before he is placed, a stretch that already holds that much of his voice is recitation more likely
+    // than a request: its first breath of a recitation pause ends it, as it would once placed)
+    if (this.talking && this.talkVoiceMs && this.voicedMs >= this.talkVoiceMs) limit = Math.min(limit, this.opts.pauseMs);
     if (this.silentMs >= limit) {
-      this.dipped = limit === o.dipMs && o.dipMs < o.pauseMs;
+      this.dipped = limit < o.pauseMs;
       this.need = 300;
       this.voicedMs = 0;
       this.best = 0;
