@@ -399,7 +399,12 @@ const FIRST_VOICE_MS = 6000;
 // guard would mute a «أعِد» on it («breath», «followed»): the turn reopens at once instead of waiting up to 1.5 s for an
 // answer that would be muted or none at all (P4: 40 % of cuts reopen on that timer, mic held ~1.7 s). The answer not
 // begun is dropped by the activityStart; nothing the app would play is lost. Off: the 1.5 s timer or the answer's end.
-export const SPEED = { earlyCut: true, earlyReopen: true };
+// OFF by default (W-SPEED17, 12-17 live pairs): holds fell as planned and no «أعِد» was lost, but his «افتح» said in a
+// stretch begun by an early reopen went unwritten in 8 of 10 runs (p19 5 of 5, p20 3 of 5) against 4 of 10 with the
+// deployed timing (p19 1 of 5, p20 3 of 5), so the recorded fath did not play; and the model spoke more over him
+// («أحسنت» on r49 in 2 of 2 runs, an invitation, its English plan, twice the ayah he had just read). Turn it on only
+// after those are understood.
+export const SPEED = { earlyCut: true, earlyReopen: false };
 const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the mic is not reaching Google
 // …stretches that held his voice: UNHEARD_HIS_MS of it at UNHEARD_HIS of his own level or over (any voice while that is
 // not known). Four cuts of near silence (12-15 21:25, 57-68 s, lvl ≤ 0.005, mic max 0.034, his level 0.050) put
