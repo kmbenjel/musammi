@@ -94,6 +94,7 @@ export interface SessionEvents {
   onPrayer: (on: boolean) => void;
   onMushafAudio: (label: string | null) => void; // the recorded mushaf is playing (a tap or «حسبك» stops it)
   onEvent: (what: string) => void; // kept with the saved session, to see later why a session stopped
+  onNotice?: (text: string) => void; // a short line for the page's toast (HIDDEN_LOST_LINE)
   // The mushaf mode (deps.mode): the page is the screen.
   onWords?: (words: WordAt[], undo: boolean) => void; // recited right (a hidden page writes them); undo: a «أعد» fell on them
   onMiss?: (at: WordAt | null) => void; // where the «أعد» fell
@@ -291,6 +292,14 @@ const MAX_DROPS = 4; // more drops than this within the window: the service is f
 // session). So a hidden page gets the same quick tries; when they are spent it is not ended but tried again every
 // HIDDEN_RETRY_MS, and at once when it is shown, until HIDDEN_MAX_MS.
 const HIDDEN_MAX_MS = 10 * 60 * 1000; // a page hidden this long while reconnecting ends the session
+// Speech while the app is hidden is lost with no notice (12-15 21:24 s1 13.9–16.9 s, 21:25 s4 47.9–55.9 s: ~4.9 s after
+// «hidden» the recorder gets pure zeros, the platform muting the mic; s4's «بسم» was cut short by it. T1-sessions-1215
+// FAULTS #9). Back on the page after the mic was muted (HIDDEN_LOST_MS of pure-zero frames) or gave no frames for
+// HIDDEN_GAP_MS of the time away (the page frozen) while hidden, the page says so once (onNotice). Only the notice: the
+// session is not paused while hidden (e-hidden waits on the owner).
+const HIDDEN_LOST_MS = 1000;
+const HIDDEN_GAP_MS = 5000;
+export const HIDDEN_LOST_LINE = 'لم يصلني صوتك وأنت خارج التطبيق';
 const HIDDEN_RETRY_MS = 30_000;
 // Reconnecting this long with no connection yet: the state is `lost`. Not at the first failed try: after a close the
 // first one is often refused («already connected», the old connection not yet released), and a reconnect of three
@@ -596,7 +605,23 @@ const VOUCHED = /^(breath|followed|short|corrected|same breath|repeat|second ear
 // judge. The owner has not decided this trade: the stricter default (review R2 of 11-21, M3). `Infinity`: such a word is
 // read at every cut, whatever follows it (F's rule of 11-21).
 const HEAD_DIP_MS = 500;
+// «افتح» with no place known yet (fathNowhere): the teacher says this, and only this. The ring's own words while no place
+// is known («صوتك يصلني · لم أحدّد موضعك بعد», App.tsx): a fixed line of the app's, not a phrase of the model's.
+export const NO_PLACE_LINE = 'لم أحدّد موضعك بعد';
 const AFTER_CLIP_MS = 4000; // after the recorded fath the model may still whisper it: not played
+// The fath played over him and his words were lost (12-15 21:25 s3, 13.9–17.6 s: his loud «أنزله بعلمه والملائكة
+// يشهدون» under the clip, no line and no tracker step came of it, the clip ran on to his tap at 23 s; T1-sessions-1215
+// FAULTS #3). While a fath clip plays, his voice clearly above the clip's echo stops it, and his last frames go to the
+// teacher so that his continuation is followed. A frame is his when its level (RMS) is at least `min`, `his` × his own
+// level, and `k` × the echo expected now: the clip's own level (FathPlayer.level, its loudest 100 ms of the last 300) ×
+// the mic's coupling to it, the lowest mic/clip over the clip's frames where it stayed within `steady` of one level (the
+// echo follows the clip; his voice does not, and only adds to it). `need`
+// of the last `of` frames his, after the clip's first `warmMs`, stop it. Measured on s3: the clip's echo alone (17–23 s,
+// with the phone's echo cancelling) 0.000–0.041; his voice under it 0.07–0.20, his recitation before it 0.1–0.4.
+// on: false = as before (the mic goes nowhere while a fath plays; only a tap stops it).
+// mute: no reply is played for the stretch he read over it (the first cut after the stop): his words are followed, but
+// not judged, as none of them were before.
+export const FATH_OVER = { on: true, warmMs: 300, min: 0.05, his: 0.5, k: 3, refMin: 0.01, steady: 0.5, need: 4, of: 5, keep: 15, mute: true };
 // a play or screen switch refused as a command the transcription made up (madeUp, playMidRecitation)
 const MADE_UP_ANSWER = 'لم يُنفَّذ: ما كُتب من طلبه كلمة أو كلمتان، والسمع الثاني لم يسمع طلباً بل تلاوةً أو كلاماً آخر، فالأرجح أن التفريغ أخطأ. لا تقل شيئاً وتابع الاستماع؛ وإن أعاد الطلب فنفّذه.';
 const RECITING_MS = 3000; // his words followed this lately: a bare «اقرأ» then is no request on its own (playMidRecitation)
@@ -914,6 +939,7 @@ export class RecitationSession {
   private shownAt = 0;
   private hiddenAt = 0; // when the page was last hidden (0: shown); see idleLimit
   private lastHiddenAt = 0; // ...and that moment kept after it is shown again (endedAt)
+  private hiddenMic = { frames: 0, zero: 0 }; // (HIDDEN_LOST_MS) mic frames while hidden, and those of pure zeros
   private awayEndAt = 0; // endedAt
   private voiceEver = false; // a voiced frame of his reached the session (heardVoice)
   private lastMicAt = 0;
@@ -997,6 +1023,10 @@ export class RecitationSession {
   private fath = new FathPlayer(() => this.outCtx, (w) => this.ev.onEvent(w));
   private fathClip = false; // the recorded fath is playing: the turn stays closed and the mic goes nowhere
   private fathClipEnd = 0;
+  private nowhereOf = -1; // (fathNowhere) the stretch whose «افتح» with no place was answered
+  // (FATH_OVER) the frames of the clip playing now: ms since it began, mic/clip ratios, his frames, the last `keep` frames
+  private over: { ms: number; ratios: number[]; his: boolean[]; frames: string[]; voiced: boolean[] } | null = null;
+  private overCut = -2; // (FATH_OVER) cutCount when his voice stopped the last fath clip
   private fathEnd: { s: number; a: number; w?: number } | null = null; // where the last fath clip ended (CONTINUE_ME)
   private mushafEndAt = 0; // when the last recording of the mushaf stopped (CONTINUE_ME)
   private continued = -1; // the stretch (cutCount) whose «أكمل» was looked at: once a stretch
@@ -1755,7 +1785,7 @@ export class RecitationSession {
     this.micCtx = this.outCtx = null;
     document.removeEventListener('visibilitychange', this.onVisible);
     globalThis.removeEventListener?.('online', this.onOnline);
-    this.stopMushaf();
+    this.stopMushaf(false, 'the session ended');
     this.wakeLock?.release().catch(() => {});
     this.wakeLock = null;
     this.ev.onState('closed');
@@ -1776,6 +1806,7 @@ export class RecitationSession {
     if (this.stopped) return;
     this.ev.onEvent(document.visibilityState);
     if (document.visibilityState !== 'visible') {
+      if (!this.hiddenAt) this.hiddenMic = { frames: 0, zero: 0 };
       this.hiddenAt ||= Date.now();
       this.lastHiddenAt = this.hiddenAt;
       return;
@@ -1786,6 +1817,12 @@ export class RecitationSession {
     // (HIDDEN_MAX_MS) is not picked up again: the idle rule ends it, as before (11-20 21:33, a phone back after hours).
     const away = this.hiddenAt ? Date.now() - this.hiddenAt : 0;
     this.hiddenAt = 0;
+    // his voice could not reach the app while it was hidden: said once he is back (HIDDEN_LOST_MS)
+    const m = this.hiddenMic;
+    if (away && away < HIDDEN_MAX_MS && (m.zero * 100 >= HIDDEN_LOST_MS || m.frames * 100 < away - HIDDEN_GAP_MS)) {
+      this.ev.onEvent(`away ${(away / 1000).toFixed(1)} s: mic muted ${(m.zero / 10).toFixed(1)} s, ${(m.frames / 10).toFixed(1)} s of frames: told «${HIDDEN_LOST_LINE}»`);
+      this.ev.onNotice?.(HIDDEN_LOST_LINE);
+    }
     if (away && away < HIDDEN_MAX_MS) this.lastActiveAt = Math.max(this.lastActiveAt, Date.now());
     this.keepScreenOn();
     this.outCtx?.resume().catch(() => {});
@@ -2486,6 +2523,7 @@ export class RecitationSession {
       this.playEnd = at;
     } else if (h.kind === 'fath') {
       this.fathClip = true;
+      this.over = null; // (FATH_OVER) a new clip: its own frames
       this.fath.play(h.span, VOICE_GAIN).catch(() => {}).finally(() => {
         this.fathClip = false;
         this.fathClipEnd = Date.now();
@@ -2508,7 +2546,7 @@ export class RecitationSession {
       this.ev.onEvent(`my voice: nothing to play (${what})`);
       return 0;
     }
-    this.stopMushaf();
+    this.stopMushaf(false, 'his own recording played');
     const len = j.to - j.from;
     const buf = ctx.createBuffer(1, len, 16000);
     const ch = buf.getChannelData(0);
@@ -2565,6 +2603,13 @@ export class RecitationSession {
   }
 
   private onMic(f32: Float32Array) {
+    if (this.hiddenAt) {
+      // (HIDDEN_LOST_MS) the platform mutes a hidden page's mic: pure zeros, not a quiet room (its floor is ~0.001)
+      this.hiddenMic.frames++;
+      let peak = 0;
+      for (let i = 0; i < f32.length; i++) peak = Math.max(peak, Math.abs(f32[i]));
+      if (peak < 1e-5) this.hiddenMic.zero++;
+    }
     const gain = this.raise(f32);
     const pcm = new Int16Array(f32.length);
     for (let i = 0; i < f32.length; i++) pcm[i] = Math.max(-1, Math.min(1, f32[i])) * 0x7fff;
@@ -2651,7 +2696,12 @@ export class RecitationSession {
       this.stopListener?.feed(data, frameLevel(pcm));
       return;
     }
-    if (this.fathClip) return; // the recorded fath plays: its sound must not come back as recitation
+    // the recorded fath plays: its sound must not come back as recitation, but his own voice over it stops it (FATH_OVER)
+    if (this.fathClip) {
+      this.fathOver(data, frameLevel(pcm), this.seg.speaking && !deaf);
+      return;
+    }
+    this.over = null;
     if (this.myVoice) {
       // his own recording plays: it must not come back as recitation; «حسبك» or «اسكت» stops it, as a recording of the
       // mushaf (11-21 23:26, s717: 30 s of his voice played over the fath he asked for, his «اسكت» heard by no one)
@@ -2871,6 +2921,10 @@ export class RecitationSession {
     // (…not the answer to a why-note sent after the clip ended: «لماذا؟» asked right after a fath is answered; 12-07 16:59,
     // 201 s, S1 #9. Its quoting the mushaf is judged as ever below)
     if (this.fathClip || (Date.now() - this.fathClipEnd < AFTER_CLIP_MS && !(this.whyAt > this.fathClipEnd && Date.now() - this.whyAt < ASKED_MS))) return 'fath played';
+    // the stretch he read over a fath his voice stopped (FATH_OVER): followed, not judged. Before, nothing of it reached
+    // the teacher; live (s3, the harness), its words were written «أنزل الفرقان على عبده» for his right «أنزله بعلمه»
+    // and the teacher said «أعِد» (2 of the 2 runs that played the fath; the 4 s above muted one)
+    if (FATH_OVER.mute && this.cutCount <= this.overCut + 1) return 'his stretch over the fath';
     // nothing came in since its last generation and the app asked it nothing: a remark on nothing (greetings on
     // silence, «أعد» again on a breath; sessions 2026-11-05 01:38, 2026-11-06 09:27)
     const asked = this.afterTool || this.toolPending || this.fathPending || Date.now() - this.toolAt < ASKED_MS || Date.now() - this.noteAt < ASKED_MS || (!!this.exam && !redo);
@@ -3527,6 +3581,24 @@ export class RecitationSession {
     return { thin: '', open };
   }
 
+  /** «افتح» with no place known yet: no fath can be played, and the teacher, told by the prompt that the app plays it,
+   *  said nothing (12-15 21:24 s1: «افتح», then silence; he left at 9 s and started again: T1-sessions-1215 FAULTS #4).
+   *  The teacher says the fixed line NO_PLACE_LINE, once for the stretch (its words come in pieces). Not on a thin
+   *  stretch (thinFath: the transcription may have made the word up), nor in salat, nor over a recording. */
+  private fathNowhere() {
+    if (this.stopped || this.praying || this.fathClip || this.mushafAudio || this.myVoice) return;
+    const of = this.cutCount + (!this.closing && this.stretchVoiced > 0 ? 1 : 0);
+    if (this.nowhereOf === of) return;
+    this.nowhereOf = of;
+    const { thin } = this.thinFath();
+    if (thin) {
+      this.ev.onEvent(`fath asked with no place known (${thin}): nothing said`);
+      return;
+    }
+    this.ev.onEvent(`fath asked with no place known: «${NO_PLACE_LINE}»`);
+    this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: طلب القارئ الفتح، ولم يحدّد التطبيق موضعه بعد، فلم يفتح عليه. قل هذه الجملة وحدها كما هي، ثم اسكت: «${NO_PLACE_LINE}»)` } });
+  }
+
   /** The thin stretch's «افتح» is played only when the second ear, which heard the same stretch, wrote a request for
    *  the fath too (its words are waited for, EAR_WAIT_MS at most). Nothing from it, or other words: the transcription
    *  made the word up, nothing is played, and he may say it again. */
@@ -3551,6 +3623,47 @@ export class RecitationSession {
     this.ev.onEvent(`fath asked on «${said.slice(-40)}» (${thin}): the second ear heard it too, ${Date.now() - at} ms`);
     this.lapseSent = false;
     this.askFath('طلب القارئ الفتح');
+  }
+
+  /** A mic frame while a fath clip plays (FATH_OVER): his voice clearly above the clip's echo stops the clip; his last
+   *  frames go to the teacher (held: the turn the fath closed reopens with them) and to the second ear. */
+  private fathOver(data: string, level: number, voiced: boolean) {
+    const F = FATH_OVER;
+    const o = (this.over ??= { ms: 0, ratios: [], his: [], frames: [], voiced: [] });
+    o.ms += 100;
+    o.frames.push(data);
+    o.voiced.push(voiced);
+    if (o.frames.length > F.keep) {
+      o.frames.shift();
+      o.voiced.shift();
+    }
+    if (!F.on || this.praying) return;
+    const [ref, low] = this.fath.level();
+    // the mic's coupling to the clip, from the frames where the clip held one level its last 300 ms (inside a word: the
+    // echo's delay does not matter there): the lowest mic/clip seen, as his own voice can only add to it. Unknown until
+    // such a frame came (a clip that sounds and no coupling known: no stop; none sounds yet: no echo to expect)
+    if (ref >= F.refMin && low >= F.steady * ref) {
+      o.ratios.push(level / ref);
+      if (o.ratios.length > 100) o.ratios.shift();
+    }
+    const g = o.ratios.length ? Math.min(...o.ratios) : ref >= F.refMin ? Infinity : 0;
+    const line = Math.max(F.min, F.his * this.seg.ownLevel, F.k * g * ref);
+    o.his.push(o.ms > F.warmMs && level >= line);
+    if (o.his.length > F.of) o.his.shift();
+    if (o.his.filter(Boolean).length < F.need) return;
+    this.ev.onEvent(`fath clip stopped by his voice (lvl ${level.toFixed(3)}, line ${line.toFixed(3)}, ${o.ms} ms in)`);
+    this.overCut = this.cutCount;
+    const { frames, voiced: vs } = o;
+    this.over = null;
+    for (let i = 0; i < frames.length; i++) this.deps.ear?.feed(frames[i], vs[i]);
+    if (this.ready && !this.closing) {
+      // (a fath he asked to hear again, «أعد»: the turn is open) his words go at once
+      for (const f of frames) this.send({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: f } } });
+    } else {
+      this.held.push(...frames);
+      this.heldVoiced.push(...vs);
+    }
+    this.stopMushaf(); // playFath goes on from its await: fathClip cleared, the turn reopens with what is held
   }
 
   /** The fath: in salat when the reciter stopped or repeated where they stopped (asking for what follows), out of it
@@ -3604,6 +3717,7 @@ export class RecitationSession {
     if (span?.words) next = span.words; // more than the tracker's when the reciter reads through that waqf mark: to his stop
     if (span && !this.stopped) {
       this.fathClip = true;
+      this.over = null; // (FATH_OVER) a new clip: its own frames
       this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: ${what}. فتح عليه التطبيق بصوت القارئ المسجّل بهذه الكلمات: «${next}». لا تقل شيئاً، واسمعه يكمل.)` } });
       this.ev.onEvent(`fath clip ${span.reciter} ${span.start.toFixed(2)}–${span.end.toFixed(2)}${this.fath.ready(span) ? '' : ' (not prefetched)'}`);
       this.ev.onTeacher(next, next);
@@ -4175,14 +4289,15 @@ export class RecitationSession {
         // «افتح»: the exact words come from the app, so the teacher never says them from memory
         // up to 4 words, or up to 8 when none of them is recitation («لا لا، افتح بعد ذلك» was missed, 2026-11-02 21:10)
         const youWords = plain(this.you).trim().split(/\s+/).length;
-        if (FATH_ASKED.test(plain(this.you).trim()) && !SCREEN_ASKED.test(plain(this.you).trim()) && (youWords <= 4 || (youWords <= 8 && this.tracker.matched === this.youMatched)) &&
-            (this.tracker.at() > 0 || this.exam)) {
-          const { thin, open } = this.thinFath();
-          if (thin) void this.fathIfHeard(thin, open);
-          else {
-            this.lapseSent = false;
-            this.askFath('طلب القارئ الفتح');
-          }
+        if (FATH_ASKED.test(plain(this.you).trim()) && !SCREEN_ASKED.test(plain(this.you).trim()) && (youWords <= 4 || (youWords <= 8 && this.tracker.matched === this.youMatched))) {
+          if (this.tracker.at() > 0 || this.exam) {
+            const { thin, open } = this.thinFath();
+            if (thin) void this.fathIfHeard(thin, open);
+            else {
+              this.lapseSent = false;
+              this.askFath('طلب القارئ الفتح');
+            }
+          } else this.fathNowhere();
         }
         // talk, not recitation: under half its words followed (a stray «ما» or «قلت» is in the mushaf too)
         const talk = this.tracker.matched - this.youMatched <= Math.floor(youWords / 2);
@@ -4680,7 +4795,7 @@ export class RecitationSession {
     this.holding = on;
     this.ev.onEvent(on ? 'hold' : 'hold off');
     if (on) {
-      this.stopMushaf();
+      this.stopMushaf(false, 'hold');
       this.stopPlayback();
       this.fath.stop();
       // only a reply under way: with none, the flag stayed up and muted the next real answer (2026-11-07 15:52: hold
@@ -4806,10 +4921,10 @@ export class RecitationSession {
     // «حسبك» while a recording plays is the app's to obey, as when it is said (the stop word never reaches the teacher
     // then): typed on to it after the playback was cut, it called play_recitation for the next ayah (live probe 11-21)
     if ((this.mushafAudio || this.myVoice) && /(^| )(حسبك|اسكت)( |$)/.test(plain(text))) {
-      this.stopMushaf(true);
+      this.stopMushaf(true, 'typed «حسبك»');
       return true;
     }
-    this.stopMushaf();
+    this.stopMushaf(false, 'he typed');
     if (!this.closing) {
       this.send({ realtimeInput: { activityEnd: {} } });
       this.closing = true;
@@ -6118,7 +6233,7 @@ export class RecitationSession {
    *  translation, translationAudio.ts); `cors` false: a host that sends no CORS header plays as a plain element, not
    *  through Web Audio (it would be silent there). */
   private playMushaf(url: string, start: number, end: number, label: string, listen: boolean, ayat: Ayah[] = [], reciter = '', times = 1, more: Clip[] = [], cors = true, list = false) {
-    this.stopMushaf();
+    this.stopMushaf(false, 'another recording');
     const ctx = this.outCtx;
     if (!ctx) return;
     const el = new Audio();
@@ -6187,7 +6302,7 @@ export class RecitationSession {
         if (this.toolPending) setTimeout(note, 1500); // (failed before the tool's own answer went: after it)
         else note();
       }
-      this.stopMushaf();
+      this.stopMushaf(false, why);
       // (a translation's playlist is no lesson step: its end hands him nothing to repeat, review N1)
       if (why === 'end' && !list) this.playedOut();
     };
@@ -6259,11 +6374,13 @@ export class RecitationSession {
 
   private stoppedByWord(said = '') {
     this.ev.onEvent(`stopped by «${saysStop(said, ['حسبك']) || !said ? 'حسبك' : 'اسكت'}»`);
-    this.stopMushaf(true);
+    this.stopMushaf(true, 'his word');
   }
 
-  /** byHim: a tap or «حسبك»; in a lesson that is his turn to repeat the step (he has heard enough of it). */
-  stopMushaf(byHim = false) {
+  /** byHim: a tap or «حسبك»; in a lesson that is his turn to repeat the step (he has heard enough of it). `why`: what
+   *  stopped it, logged with where the file was («playback stopped: end at 312.4 s»): a recording's stop was not logged,
+   *  12-15 21:25 s4, the replay of 4:165 stopped somewhere between 32 and 41 s (T1-sessions-1215 FAULTS #8). */
+  stopMushaf(byHim = false, why = byHim ? 'tap' : 'the app') {
     this.stopMyVoice();
     if (this.fathClip && this.fath.playing) {
       if (byHim) this.ev.onEvent('fath clip stopped by a tap');
@@ -6272,6 +6389,8 @@ export class RecitationSession {
     const el = this.mushafAudio;
     if (!el) return;
     if (byHim && this.lesson && !this.lesson.waiting) queueMicrotask(() => this.playedOut());
+    const at = Number(el.currentTime);
+    this.ev.onEvent(`playback stopped: ${why}${Number.isFinite(at) ? ` at ${at.toFixed(1)} s` : ''}`);
     this.mushafAudio = null;
     this.mushafEndAt = Date.now();
     this.stopListener?.close();

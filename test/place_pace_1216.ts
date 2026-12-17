@@ -90,7 +90,9 @@ function session() {
   x.say(1.2, 0.07);
   await x.write('افتح');
   await x.end();
-  check('1d his «افتح» then: no fath of 6:20 (he has no place)', !x.of(/^fath/).length && x.cur() === '', x.of(/^fath/));
+  check('1d his «افتح» then: no fath of 6:20 (he has no place)', !x.of(/^fath(?! asked with no place known)/).length && x.cur() === '', x.of(/^fath/));
+  // (FAULTS17 b) …and no silence either: the teacher is told to say the app's fixed line (fath_nowhere_1217.ts)
+  check('1d …the teacher is told why: «لم أحدّد موضعك بعد»', x.of(/^fath asked with no place known: «لم أحدّد موضعك بعد»$/).length === 1, x.of(/^fath/));
   // …and the words he says next, written right, place him: the made-up ones are forgotten
   x.say(4.3);
   await x.write(HIS);
