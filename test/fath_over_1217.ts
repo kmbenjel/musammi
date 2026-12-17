@@ -106,6 +106,17 @@ async function run(name: string, mic: (k: number, clipLevel: number) => number, 
   check('s3: a «أعِد» on the stretch he read over the fath is not played', why() === 'his stretch over the fath', why());
   x.cutCount += 1; // (that stretch cut)
   check('s3: …nor its reply after its cut', why() === 'his stretch over the fath', why());
+  // (RV17 F3) he reads on without a pause: the stretch over the fath lasts on, and a slip a few seconds into his
+  // continuation gets its «أعِد» once AFTER_CLIP_MS + a reply's latency (6 s) have passed since the stop
+  const stopAt = x.overAt;
+  x.overAt = Date.now() - 5000;
+  check('RV17 F3: a reply 5 s after the stop (the words over the clip): still muted', why() === 'his stretch over the fath', why());
+  x.overAt = Date.now() - 7000;
+  check('RV17 F3: a slip seconds into his continuation, its «أعِد» 7 s after the stop: judged, not muted', why() !== 'his stretch over the fath', why());
+  x.cutCount -= 1;
+  check('RV17 F3: …also while that stretch is not cut yet', why() !== 'his stretch over the fath', why());
+  x.cutCount += 1;
+  x.overAt = stopAt;
   x.cutCount += 1; // (his next stretch)
   check('s3: the stretch after it is judged as ever', why() !== 'his stretch over the fath', why());
 }

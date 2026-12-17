@@ -630,6 +630,10 @@ export const NO_PLACE_LINE = 'لم أحدّد موضعك بعد';
 // stretch has had this long to bring its other words («افتح سورة الملك» is a request to open a surah: RV17 F1).
 const NOWHERE_SETTLE_MS = 600;
 const AFTER_CLIP_MS = 4000; // after the recorded fath the model may still whisper it: not played
+// (FATH_OVER.mute, RV17 F3) a reply's latency after his words: the stretch he read over a fath his voice stopped is
+// muted this long after AFTER_CLIP_MS from the stop (live s3: the false «أعِد» on it came ~3.5–4 s after the stop), not
+// for all of his continuation
+const OVER_REPLY_MS = 2000;
 // The fath played over him and his words were lost (12-15 21:25 s3, 13.9–17.6 s: his loud «أنزله بعلمه والملائكة
 // يشهدون» under the clip, no line and no tracker step came of it, the clip ran on to his tap at 23 s; T1-sessions-1215
 // FAULTS #3). While a fath clip plays, his voice clearly above the clip's echo stops it, and his last frames go to the
@@ -1049,6 +1053,7 @@ export class RecitationSession {
   // (FATH_OVER) the frames of the clip playing now: ms since it began, mic/clip ratios, his frames, the last `keep` frames
   private over: { ms: number; ratios: number[]; his: boolean[]; frames: string[]; voiced: boolean[] } | null = null;
   private overCut = -2; // (FATH_OVER) cutCount when his voice stopped the last fath clip
+  private overAt = 0; // (FATH_OVER) when his voice stopped it (RV17 F3: the mute of his stretch over it is bounded from here)
   private fathEnd: { s: number; a: number; w?: number } | null = null; // where the last fath clip ended (CONTINUE_ME)
   private mushafEndAt = 0; // when the last recording of the mushaf stopped (CONTINUE_ME)
   private continued = -1; // the stretch (cutCount) whose «أكمل» was looked at: once a stretch
@@ -2948,7 +2953,10 @@ export class RecitationSession {
     // the stretch he read over a fath his voice stopped (FATH_OVER): followed, not judged. Before, nothing of it reached
     // the teacher; live (s3, the harness), its words were written «أنزل الفرقان على عبده» for his right «أنزله بعلمه»
     // and the teacher said «أعِد» (2 of the 2 runs that played the fath; the 4 s above muted one)
-    if (FATH_OVER.mute && this.cutCount <= this.overCut + 1) return 'his stretch over the fath';
+    // (RV17 F3) only the reply to the words said over the clip: bounded in time from the stop, AFTER_CLIP_MS and a
+    // reply's latency (OVER_REPLY_MS). He reads on without a pause and the stretch can last 20 s: a slip seconds into
+    // that continuation keeps its «أعِد» (before FATH_OVER, his words after the clip were judged 4 s after it)
+    if (FATH_OVER.mute && this.cutCount <= this.overCut + 1 && Date.now() - this.overAt < AFTER_CLIP_MS + OVER_REPLY_MS) return 'his stretch over the fath';
     // nothing came in since its last generation and the app asked it nothing: a remark on nothing (greetings on
     // silence, «أعد» again on a breath; sessions 2026-11-05 01:38, 2026-11-06 09:27)
     const asked = this.afterTool || this.toolPending || this.fathPending || Date.now() - this.toolAt < ASKED_MS || Date.now() - this.noteAt < ASKED_MS || (!!this.exam && !redo);
@@ -3711,6 +3719,7 @@ export class RecitationSession {
     if (o.his.filter(Boolean).length < F.need) return;
     this.ev.onEvent(`fath clip stopped by his voice (lvl ${level.toFixed(3)}, line ${line.toFixed(3)}, ${o.ms} ms in)`);
     this.overCut = this.cutCount;
+    this.overAt = Date.now();
     const { frames, voiced: vs } = o;
     this.over = null;
     for (let i = 0; i < frames.length; i++) this.deps.ear?.feed(frames[i], vs[i]);
