@@ -628,7 +628,8 @@ const HEAD_DIP_MS = 500;
 // is known («صوتك يصلني · لم أحدّد موضعك بعد», App.tsx): a fixed line of the app's, not a phrase of the model's.
 export const NO_PLACE_LINE = 'لم أحدّد موضعك بعد';
 // Said only for the bare request (FATH_ONLY) when no place is known at all (tracker.current() empty), and only once the
-// stretch has had this long to bring its other words («افتح سورة الملك» is a request to open a surah: RV17 F1).
+// stretch has brought all its words («افتح سورة الملك» is a request to open a surah: RV17 F1): at Google's ACTIVITY_END
+// for its cut, or after this long at most.
 const NOWHERE_SETTLE_MS = 600;
 const AFTER_CLIP_MS = 4000; // after the recorded fath the model may still whisper it: not played
 // (FATH_OVER.mute, RV17 F3) a reply's latency after his words: the stretch he read over a fath his voice stopped is
@@ -3643,13 +3644,19 @@ export class RecitationSession {
     // (RV17 F1) the stretch's words come in pieces: «افتح» may be the head of «افتح سورة الملك». The line waits
     // NOWHERE_SETTLE_MS for the rest of the stretch; any word other than the bare request takes it back (in handle).
     // Only the no-place line waits: no fath and no «أعِد» is ever asked here.
-    const timer = setTimeout(() => {
-      if (this.nowhereWait?.of !== of) return;
-      this.nowhereWait = null;
-      if (this.stopped || this.praying || this.fathClip || this.mushafAudio || this.myVoice || this.tracker.current() || this.exam) return;
-      this.nowhereSay(of);
-    }, NOWHERE_SETTLE_MS);
+    const timer = setTimeout(() => this.nowhereSettled(of), NOWHERE_SETTLE_MS);
     this.nowhereWait = { of, timer };
+  }
+
+  /** The stretch of a bare «افتح» has settled: Google acknowledged its cut (ACTIVITY_END: its words always come before
+   *  that), or NOWHERE_SETTLE_MS passed. The line goes now, before the model answers the stretch: sent 600 ms late, it
+   *  interrupted the model's silent turn and was said only after his next stretch, ~3 s later (live s1, 2 of 2 runs). */
+  private nowhereSettled(of: number) {
+    if (this.nowhereWait?.of !== of) return;
+    clearTimeout(this.nowhereWait.timer);
+    this.nowhereWait = null;
+    if (this.stopped || this.praying || this.fathClip || this.mushafAudio || this.myVoice || this.tracker.current() || this.exam) return;
+    this.nowhereSay(of);
   }
 
   /** The stretch new words belong to: the one cut last while the turn is held, else the one he is in. */
@@ -4226,6 +4233,11 @@ export class RecitationSession {
       this.ready = false;
       this.reconnect('goAway');
       return;
+    }
+    // (RV17 F1) a bare «افتح» waiting for its stretch to settle: the ack of its cut says all its words are in
+    if (msg.voiceActivity?.type === 'ACTIVITY_END' && this.nowhereWait) {
+      const of = this.nowhereWait.of;
+      setTimeout(() => this.nowhereSettled(of), 0); // (once this message is handled)
     }
     if (msg.voiceActivity?.type === 'ACTIVITY_END' && this.closing && !this.fathPending) {
       clearTimeout(this.idleTimer);

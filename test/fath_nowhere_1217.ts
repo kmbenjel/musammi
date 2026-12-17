@@ -81,6 +81,18 @@ for (const said of ['افتح سورة الملك', 'افتح سورة البق�
   check('RV17 F1: «افتح» at 67:1 w0: no fixed line', !notes.some((n) => n.includes(`«${LINE}»`)), events);
 }
 {
+  // (RV17 F1) the line goes at the ack of the stretch's cut (ACTIVITY_END), not 600 ms later: late, it interrupted the
+  // model's silent turn and was said only after his next stretch (live s1, 2 of 2 runs)
+  const { s, notes, say } = session();
+  say('افتح');
+  s.handle({ voiceActivity: { type: 'ACTIVITY_END' } });
+  await new Promise((r) => setTimeout(r, 20));
+  check('RV17 F1: «افتح» then ACTIVITY_END: the line goes at once', notes.filter((n) => n.includes(`«${LINE}»`)).length === 1, notes);
+  say(' سورة الملك'); // (words after the ack are another stretch's: too late to take it back)
+  await settle();
+  check('RV17 F1: …and once only', notes.filter((n) => n.includes(`«${LINE}»`)).length === 1, notes);
+}
+{
   const { s, notes, events, say } = session();
   check('cold start: no place known', !(s.tracker.at() > 0));
   say('افتح');
