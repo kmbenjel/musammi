@@ -52,7 +52,8 @@ const LINE: string = (S as any).HIDDEN_LOST_LINE ?? 'لم يصلني صوتك و
 
 {
   // s1/s4: ~4.9 s after «hidden» the mic gives pure zeros until he is back
-  const { notices, events, away } = session();
+  const { notices, events, away, frame } = session();
+  for (let k = 0; k < 10; k++) frame(0.2); // (s1: his «افتح» just before he left)
   away(7, (k) => (k < 49 ? 0.003 : 0));
   check('mic muted while hidden (s1: 7 s away, zeros from 4.9 s): he is told on return', notices.length === 1 && notices[0] === LINE, { notices, events });
   check('…and the event says it', events.some((e) => e.startsWith('away 7.0 s: mic muted 2.1 s')), events);
@@ -79,10 +80,33 @@ const LINE: string = (S as any).HIDDEN_LOST_LINE ?? 'لم يصلني صوتك و
   check('zeros while the page was shown do not count', notices.length === 0, notices);
 }
 {
-  const { notices, away } = session();
+  const { notices, away, frame } = session();
+  for (let k = 0; k < 10; k++) frame(0.2);
   away(7, (k) => (k < 49 ? 0.003 : 0));
+  for (let k = 0; k < 10; k++) frame(0.2);
   away(7, (k) => (k < 49 ? 0.003 : 0));
   check('each return after a mute is told (once each)', notices.length === 2, notices);
+}
+{
+  // (RV17 F4) a silent room whose noise suppression writes pure zeros, and no voice of his: no muted mic to tell
+  const { notices, events, away, frame } = session();
+  for (let k = 0; k < 20; k++) frame(0);
+  away(7, () => 0);
+  check('RV17 F4: a silent room, pure zeros all along and no voice: no notice', notices.length === 0, { notices, events });
+}
+{
+  // …and his voice 40 s before he left is no voice lately
+  const { notices, away, frame } = session();
+  for (let k = 0; k < 10; k++) frame(0.2);
+  for (let k = 0; k < 400; k++) frame(0);
+  away(7, () => 0);
+  check('RV17 F4: his voice 40 s before he left, then silence and zeros: no notice', notices.length === 0, notices);
+}
+{
+  // …while his voice while away, before the mute, counts
+  const { notices, away } = session();
+  away(7, (k) => (k < 20 ? 0.003 : k < 40 ? 0.2 : 0));
+  check('RV17 F4: his voice while away, then the mute: he is told', notices.length === 1, notices);
 }
 console.log(fails ? `${fails} FAILED` : 'all OK');
 process.exit(fails ? 1 : 0);

@@ -299,6 +299,7 @@ const HIDDEN_MAX_MS = 10 * 60 * 1000; // a page hidden this long while reconnect
 // session is not paused while hidden (e-hidden waits on the owner).
 const HIDDEN_LOST_MS = 1000;
 const HIDDEN_GAP_MS = 5000;
+const HIDDEN_VOICE_MS = 30_000; // (RV17 F4) the zeros are a muted mic only with a voiced frame this soon before he left, or since
 export const HIDDEN_LOST_LINE = 'لم يصلني صوتك وأنت خارج التطبيق';
 const HIDDEN_RETRY_MS = 30_000;
 // Reconnecting this long with no connection yet: the state is `lost`. Not at the first failed try: after a close the
@@ -1846,7 +1847,10 @@ export class RecitationSession {
     this.hiddenAt = 0;
     // his voice could not reach the app while it was hidden: said once he is back (HIDDEN_LOST_MS)
     const m = this.hiddenMic;
-    if (away && away < HIDDEN_MAX_MS && (m.zero * 100 >= HIDDEN_LOST_MS || m.frames * 100 < away - HIDDEN_GAP_MS)) {
+    // (RV17 F4) zeros count only with his voice lately (HIDDEN_VOICE_MS before he left, or while away): a phone whose
+    // noise suppression writes pure zeros in a silent room is no muted mic when he said nothing
+    const spoke = this.voicedAt > 0 && this.voicedAt >= Date.now() - away - HIDDEN_VOICE_MS;
+    if (away && away < HIDDEN_MAX_MS && ((spoke && m.zero * 100 >= HIDDEN_LOST_MS) || m.frames * 100 < away - HIDDEN_GAP_MS)) {
       this.ev.onEvent(`away ${(away / 1000).toFixed(1)} s: mic muted ${(m.zero / 10).toFixed(1)} s, ${(m.frames / 10).toFixed(1)} s of frames: told «${HIDDEN_LOST_LINE}»`);
       this.ev.onNotice?.(HIDDEN_LOST_LINE);
     }
