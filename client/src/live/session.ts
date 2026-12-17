@@ -94,6 +94,7 @@ export interface SessionEvents {
   onPrayer: (on: boolean) => void;
   onMushafAudio: (label: string | null) => void; // the recorded mushaf is playing (a tap or «حسبك» stops it)
   onEvent: (what: string) => void; // kept with the saved session, to see later why a session stopped
+  onNotice?: (text: string) => void; // a short line for the page's toast (HIDDEN_LOST_LINE)
   // The mushaf mode (deps.mode): the page is the screen.
   onWords?: (words: WordAt[], undo: boolean) => void; // recited right (a hidden page writes them); undo: a «أعد» fell on them
   onMiss?: (at: WordAt | null) => void; // where the «أعد» fell
@@ -291,6 +292,14 @@ const MAX_DROPS = 4; // more drops than this within the window: the service is f
 // session). So a hidden page gets the same quick tries; when they are spent it is not ended but tried again every
 // HIDDEN_RETRY_MS, and at once when it is shown, until HIDDEN_MAX_MS.
 const HIDDEN_MAX_MS = 10 * 60 * 1000; // a page hidden this long while reconnecting ends the session
+// Speech while the app is hidden is lost with no notice (12-15 21:24 s1 13.9–16.9 s, 21:25 s4 47.9–55.9 s: ~4.9 s after
+// «hidden» the recorder gets pure zeros, the platform muting the mic; s4's «بسم» was cut short by it. T1-sessions-1215
+// FAULTS #9). Back on the page after the mic was muted (HIDDEN_LOST_MS of pure-zero frames) or gave no frames for
+// HIDDEN_GAP_MS of the time away (the page frozen) while hidden, the page says so once (onNotice). Only the notice: the
+// session is not paused while hidden (e-hidden waits on the owner).
+const HIDDEN_LOST_MS = 1000;
+const HIDDEN_GAP_MS = 5000;
+export const HIDDEN_LOST_LINE = 'لم يصلني صوتك وأنت خارج التطبيق';
 const HIDDEN_RETRY_MS = 30_000;
 // Reconnecting this long with no connection yet: the state is `lost`. Not at the first failed try: after a close the
 // first one is often refused («already connected», the old connection not yet released), and a reconnect of three
@@ -927,6 +936,7 @@ export class RecitationSession {
   private shownAt = 0;
   private hiddenAt = 0; // when the page was last hidden (0: shown); see idleLimit
   private lastHiddenAt = 0; // ...and that moment kept after it is shown again (endedAt)
+  private hiddenMic = { frames: 0, zero: 0 }; // (HIDDEN_LOST_MS) mic frames while hidden, and those of pure zeros
   private awayEndAt = 0; // endedAt
   private voiceEver = false; // a voiced frame of his reached the session (heardVoice)
   private lastMicAt = 0;
@@ -1790,6 +1800,7 @@ export class RecitationSession {
     if (this.stopped) return;
     this.ev.onEvent(document.visibilityState);
     if (document.visibilityState !== 'visible') {
+      if (!this.hiddenAt) this.hiddenMic = { frames: 0, zero: 0 };
       this.hiddenAt ||= Date.now();
       this.lastHiddenAt = this.hiddenAt;
       return;
@@ -1800,6 +1811,12 @@ export class RecitationSession {
     // (HIDDEN_MAX_MS) is not picked up again: the idle rule ends it, as before (11-20 21:33, a phone back after hours).
     const away = this.hiddenAt ? Date.now() - this.hiddenAt : 0;
     this.hiddenAt = 0;
+    // his voice could not reach the app while it was hidden: said once he is back (HIDDEN_LOST_MS)
+    const m = this.hiddenMic;
+    if (away && away < HIDDEN_MAX_MS && (m.zero * 100 >= HIDDEN_LOST_MS || m.frames * 100 < away - HIDDEN_GAP_MS)) {
+      this.ev.onEvent(`away ${(away / 1000).toFixed(1)} s: mic muted ${(m.zero / 10).toFixed(1)} s, ${(m.frames / 10).toFixed(1)} s of frames: told «${HIDDEN_LOST_LINE}»`);
+      this.ev.onNotice?.(HIDDEN_LOST_LINE);
+    }
     if (away && away < HIDDEN_MAX_MS) this.lastActiveAt = Math.max(this.lastActiveAt, Date.now());
     this.keepScreenOn();
     this.outCtx?.resume().catch(() => {});
@@ -2580,6 +2597,13 @@ export class RecitationSession {
   }
 
   private onMic(f32: Float32Array) {
+    if (this.hiddenAt) {
+      // (HIDDEN_LOST_MS) the platform mutes a hidden page's mic: pure zeros, not a quiet room (its floor is ~0.001)
+      this.hiddenMic.frames++;
+      let peak = 0;
+      for (let i = 0; i < f32.length; i++) peak = Math.max(peak, Math.abs(f32[i]));
+      if (peak < 1e-5) this.hiddenMic.zero++;
+    }
     const gain = this.raise(f32);
     const pcm = new Int16Array(f32.length);
     for (let i = 0; i < f32.length; i++) pcm[i] = Math.max(-1, Math.min(1, f32[i])) * 0x7fff;

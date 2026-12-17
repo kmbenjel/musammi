@@ -1053,6 +1053,8 @@ export const App: React.FC = () => {
           },
           onMushafAudio,
           onEvent,
+          // a short line for the screen he is on (HIDDEN_LOST_LINE on his return to the app)
+          onNotice: (text) => (modeRef.current === 'mushaf' ? setNotice({ id: Date.now(), text }) : tellTalk(text)),
           // the page (mushaf mode) is kept in both modes, so that a switch to it shows what was recited
           onWords,
           onMiss,
