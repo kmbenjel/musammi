@@ -1769,7 +1769,7 @@ export class RecitationSession {
     this.micCtx = this.outCtx = null;
     document.removeEventListener('visibilitychange', this.onVisible);
     globalThis.removeEventListener?.('online', this.onOnline);
-    this.stopMushaf();
+    this.stopMushaf(false, 'the session ended');
     this.wakeLock?.release().catch(() => {});
     this.wakeLock = null;
     this.ev.onState('closed');
@@ -2523,7 +2523,7 @@ export class RecitationSession {
       this.ev.onEvent(`my voice: nothing to play (${what})`);
       return 0;
     }
-    this.stopMushaf();
+    this.stopMushaf(false, 'his own recording played');
     const len = j.to - j.from;
     const buf = ctx.createBuffer(1, len, 16000);
     const ch = buf.getChannelData(0);
@@ -4759,7 +4759,7 @@ export class RecitationSession {
     this.holding = on;
     this.ev.onEvent(on ? 'hold' : 'hold off');
     if (on) {
-      this.stopMushaf();
+      this.stopMushaf(false, 'hold');
       this.stopPlayback();
       this.fath.stop();
       // only a reply under way: with none, the flag stayed up and muted the next real answer (2026-11-07 15:52: hold
@@ -4885,10 +4885,10 @@ export class RecitationSession {
     // «حسبك» while a recording plays is the app's to obey, as when it is said (the stop word never reaches the teacher
     // then): typed on to it after the playback was cut, it called play_recitation for the next ayah (live probe 11-21)
     if ((this.mushafAudio || this.myVoice) && /(^| )(حسبك|اسكت)( |$)/.test(plain(text))) {
-      this.stopMushaf(true);
+      this.stopMushaf(true, 'typed «حسبك»');
       return true;
     }
-    this.stopMushaf();
+    this.stopMushaf(false, 'he typed');
     if (!this.closing) {
       this.send({ realtimeInput: { activityEnd: {} } });
       this.closing = true;
@@ -6142,7 +6142,7 @@ export class RecitationSession {
    *  translation, translationAudio.ts); `cors` false: a host that sends no CORS header plays as a plain element, not
    *  through Web Audio (it would be silent there). */
   private playMushaf(url: string, start: number, end: number, label: string, listen: boolean, ayat: Ayah[] = [], reciter = '', times = 1, more: Clip[] = [], cors = true, list = false) {
-    this.stopMushaf();
+    this.stopMushaf(false, 'another recording');
     const ctx = this.outCtx;
     if (!ctx) return;
     const el = new Audio();
@@ -6211,7 +6211,7 @@ export class RecitationSession {
         if (this.toolPending) setTimeout(note, 1500); // (failed before the tool's own answer went: after it)
         else note();
       }
-      this.stopMushaf();
+      this.stopMushaf(false, why);
       // (a translation's playlist is no lesson step: its end hands him nothing to repeat, review N1)
       if (why === 'end' && !list) this.playedOut();
     };
@@ -6283,11 +6283,13 @@ export class RecitationSession {
 
   private stoppedByWord(said = '') {
     this.ev.onEvent(`stopped by «${saysStop(said, ['حسبك']) || !said ? 'حسبك' : 'اسكت'}»`);
-    this.stopMushaf(true);
+    this.stopMushaf(true, 'his word');
   }
 
-  /** byHim: a tap or «حسبك»; in a lesson that is his turn to repeat the step (he has heard enough of it). */
-  stopMushaf(byHim = false) {
+  /** byHim: a tap or «حسبك»; in a lesson that is his turn to repeat the step (he has heard enough of it). `why`: what
+   *  stopped it, logged with where the file was («playback stopped: end at 312.4 s»): a recording's stop was not logged,
+   *  12-15 21:25 s4, the replay of 4:165 stopped somewhere between 32 and 41 s (T1-sessions-1215 FAULTS #8). */
+  stopMushaf(byHim = false, why = byHim ? 'tap' : 'the app') {
     this.stopMyVoice();
     if (this.fathClip && this.fath.playing) {
       if (byHim) this.ev.onEvent('fath clip stopped by a tap');
@@ -6296,6 +6298,8 @@ export class RecitationSession {
     const el = this.mushafAudio;
     if (!el) return;
     if (byHim && this.lesson && !this.lesson.waiting) queueMicrotask(() => this.playedOut());
+    const at = Number(el.currentTime);
+    this.ev.onEvent(`playback stopped: ${why}${Number.isFinite(at) ? ` at ${at.toFixed(1)} s` : ''}`);
     this.mushafAudio = null;
     this.mushafEndAt = Date.now();
     this.stopListener?.close();
