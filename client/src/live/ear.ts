@@ -89,21 +89,18 @@ const foldSeat = (w: string) => w.replace(/ا/g, '').replace(/[ؤ]/g, 'و').repl
  *  the first hearing wrote the mushaf's word there; `firstHead`: the first hearing's own first word of that audio.
  *  - the tanwin run into the next word (only where the first hearing wrote the word as the mushaf has it: «رحمتي» for
  *    «رحمةً» could be his «ورحمتي»): r84 «ائمتي» for 32:24 «أئمة», 4 of G5's 20 false «أعِد»;
- *  - the head word's first letter lost where the ear's audio began, as the first hearing wrote it too: r19 «توكل» for
- *    26:216 (Warsh) «فتوكل» at the clip's first second (2 of 20);
+ *  (Not the head word's first letter lost where the ear's audio began, r19 «توكل» for 26:216 «فتوكل», 2 of G5's 20: both
+ *  hearings writing «سبح» for 110:3 «فسبح» is also his own dropped «ف», after a breath as after a dip. Every real slip
+ *  keeps its «أعِد» first: the rule is gone, RV17 F2 and its re-check.)
  *  - the same word begun twice and written as one, the head of the word said again («واويجعلكم» for «ويجعلكم»: «وا…
  *    ويجعلكم»; f5-amman, the false «أعِد» of his own 11-29 session). Not «وقال» for «قال»: the letters before are no
  *    head of the word. */
-export function detectorSpelling(said: string, own: string, hafs: string, head: boolean, firstOwn: boolean, firstHead: string, headDip = false): boolean {
+export function detectorSpelling(said: string, own: string, hafs: string, head: boolean, firstOwn: boolean, firstHead: string): boolean {
   if (!said || !own) return false;
   const fs = foldSeat(said), fo = foldSeat(own);
   if (hafs && (said === hafs || fs === foldSeat(hafs))) return false;
   if (firstOwn && own.length >= 3 && own.endsWith('ه') && said.length > own.length - 1 && foldSeat(said.slice(0, own.length - 1)) === foldSeat(own.slice(0, -1)) && TANWIN_T.has(said.slice(own.length - 1))) return true;
   if (!head) return false;
-  // (RV17 F2) the head letter lost at the cut: only where the cut before the window fell inside his voice (`headDip`:
-  // his voice back within HEAD_DIP_MS, session.ts), the one place a cut can take a letter. After a real pause both
-  // hearings writing «سبح» for 110:3 «فسبح» is his own dropped «ف», and keeps its «أعِد».
-  if (headDip && fs.length >= 3 && fo.length === fs.length + 1 && fo.endsWith(fs) && said === firstHead) return true;
   // (RV17 F2) the word begun twice: the head said again as a syllable of its own («وا… ويجعلكم» written «واويجعلكم»),
   // two letters or more as written. One letter more («ووجوه» for «وجوه», «ففسبح») is an added «و»/«ف»: his slip.
   const extra = fs.length - fo.length;
@@ -133,7 +130,7 @@ const BEFORE = ['اعوذ بالله من الشيطان الرجيم', 'بسم 
  *   times of 31, and it took the «أعِد» back 19 times; said after «قالوا نعبد أصناما» instead, both wrote «ماذا» every
  *   time. With the rule, 6 runs: the «أعِد» played in all 4 where the first hearing had «ماذا»).
  */
-export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard: string, first: FirstHearing, how: { strict?: boolean; dip?: boolean; pairs?: Set<string>; headHeard?: number[]; headDip?: boolean } = {}): Opinion {
+export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard: string, first: FirstHearing, how: { strict?: boolean; dip?: boolean; pairs?: Set<string>; headHeard?: number[] } = {}): Opinion {
   // the opening letters spelled apart are one word (the tracker joins them, but only if they reach it: «ط س م» for 26:1,
   // his 22:49 audio replayed, was dropped letter by letter here and «طسم» counted as not read)
   const plain = normalizeTranscript(heard).split(' ').filter(Boolean);
@@ -235,7 +232,7 @@ export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard:
       // (its place among the words read: as the tracker counts them, else the same word after the same word)
       const i = words[s.i] === s.said ? s.i : words.findIndex((w, j) => w === s.said && (j === 0 ? !s.before : words[j - 1] === s.before));
       const own = x.t.plainAt(k);
-      if (i < 0 || !detectorSpelling(s.said, own, x.t.hafsPlainAt(k), i === 0, !!first.own?.includes(k), first.head ?? '', !!how.headDip)) break;
+      if (i < 0 || !detectorSpelling(s.said, own, x.t.hafsPlainAt(k), i === 0, !!first.own?.includes(k), first.head ?? '')) break;
       words = words.map((w, j) => (j === i ? own : w));
       notes.push(`«${s.said}» for «${x.t.printed(k, k + 1)}»`);
       const y = read(words);
