@@ -23,6 +23,7 @@ const play = (seg: PauseSegmenter, script: [number, number][], from = 0) => {
   for (const [r, k] of script) for (let i = 0; i < k; i++, n++) if (seg.feed(frame(r))) cuts.push(n);
   return cuts;
 };
+const SHIPPED = NOISE.on;
 const DEF = { ...NOISE, on: true }; // (the rules are tested switched on, as they ship since 12-15, see pauses.ts)
 const set = (o: Partial<typeof NOISE>) => Object.assign(NOISE, DEF, o);
 /** 6 s of his voice at `r` in phrases of 1 s with real pauses: his level is known after it. */
@@ -199,6 +200,48 @@ Object.assign(NOISE, DEF);
   check('quietPause: on, a normal voice keeps the short dip', run(true, 0.1).join() === '21,34', run(true, 0.1));
 }
 
+// 11. The soft start of his word (LINE16, 12-16). His «افتح» of 11-26 23:30 (clip p20/q20, L1) after 4.5 s of silence,
+//     as the phone's noise suppression left it: 0.07 0.30 0.03 0.50 0.05 1.97 0.12 of his level. The first loud frame is
+//     under 0.4 of his level with no voice of his before it: without it the word held 200 ms of voice, no cut came for
+//     the rest of the clip and the fath was never asked. Its cut is the old segmenter's, on the same frame.
+{
+  const own = 0.06;
+  const word: [number, number][] = [0.07, 0.3, 0.03, 0.5, 0.05, 1.97, 0.12].map((x) => [x * own, 1]);
+  const run = (o: Partial<typeof NOISE>, sound: [number, number][], after = 80) => {
+    set(o);
+    const seg = new PauseSegmenter();
+    warm(seg, own);
+    play(seg, [[0.0005, 45]]);
+    return play(seg, [...sound, [0.0005, after]]);
+  };
+  const off = run({ on: false }, word), was = run({ onsetMs: 0 }, word), now = run({}, word);
+  check('soft start: his «افتح» was never cut with the rule of 12-15 (the case)', off.length === 1 && was.length === 0, [off, was]);
+  check('soft start: his «افتح» is cut, on the old segmenter’s frame (200 ms after its last loud frame)', now.join() === off.join() && now[0] === 7, [off, now]);
+  // …in talk too (the cut 1.3 s after it, as the old segmenter's)
+  const talk = (o: Partial<typeof NOISE>) => {
+    set(o);
+    const seg = new PauseSegmenter();
+    warm(seg, own);
+    play(seg, [[0.0005, 45]]);
+    seg.talking = true;
+    return play(seg, [...word, [0.0005, 30]]);
+  };
+  check('soft start: the same in talk', talk({}).join() === talk({ on: false }).join() && talk({}).length === 1, [talk({ on: false }), talk({})]);
+  // his quiet «افتح» of 11-23 07:47 (477 s): three loud frames at 0.32 0.45 0.30 of his level
+  const quiet: [number, number][] = [0.32, 0.45, 0.3].map((x) => [x * own, 1]);
+  check('soft start: a quiet word that rises over 0.4 of his level is cut as before 12-15', run({}, quiet).join() === run({ on: false }, quiet).join() && run({}, quiet).length === 1 && run({ onsetMs: 0 }, quiet).length === 0,
+    [run({ on: false }, quiet), run({ onsetMs: 0 }, quiet), run({}, quiet)]);
+  // what never rises to his level is still nothing: a far voice (a third of his level, 0.8 s), and a rustle then a knock
+  // more than 300 ms after it (one loud frame); the knocks of case 6 too
+  const far: [number, number][] = [[0.3 * own, 8]];
+  const knock: [number, number][] = [[0.3 * own, 2], [0.0005, 4], [1.5 * own, 1]];
+  check('soft start: a far voice that never rises over 0.4 of his level is still no stretch', run({ on: false }, far).length === 1 && run({}, far).length === 0, [run({ on: false }, far), run({}, far)]);
+  check('soft start: a rustle, then a knock 400 ms later: no stretch', run({}, knock).length === 0, run({}, knock));
+  // …and the sound that does rise is counted from its soft start only: the soft frames of a sound 400 ms before it are not
+  const two: [number, number][] = [[0.3 * own, 1], [0.0005, 4], [0.3 * own, 1], [1.5 * own, 1]];
+  check('soft start: only the sound that rises is his (200 ms: no stretch)', run({}, two).length === 0, run({}, two));
+}
+
 // 8. Off: frame for frame the old segmenter (checked on the recordings by noise_check.ts; here on a mixed script).
 {
   const script: [number, number][] = [[0.03, 12], [0.008, 2], [0.03, 4], [0.0005, 6], [0.2, 40], [0.045, 6], [0.0005, 30], [0.02, 8], [0.0005, 10], [0.09, 1], [0.0005, 50], [0.09, 2], [0.0005, 9]];
@@ -209,7 +252,7 @@ Object.assign(NOISE, DEF);
   check('off: the other fields change nothing', a.join() === b.join() && a.length > 0, [a, b]);
 }
 
-Object.assign(NOISE, DEF, { on: false });
+Object.assign(NOISE, DEF, { on: SHIPPED });
 if (fails) {
   console.log(`${fails} FAILED`);
   process.exit(1);
