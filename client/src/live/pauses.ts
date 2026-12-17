@@ -40,6 +40,12 @@ export const TALK_PAUSES: PauseOptions = { pauseMs: 1300, maxStretchMs: 20000, d
 // its first loud frame, under `k` of his level, was no voice of his: 200 ms of voice left, 300 make a stretch). Over
 // the 17 «افتح» the app obeyed in his 47 recorded sessions, each cut at 16 frame phases: off 267 of 272 cut, the rule
 // of 12-15 234, now 263 (the 9 left are one request at 0.4 of his level, cut ≤ 0.6 s later in every build).
+// 12-17 (NOISE17, archive/campaign-2026-12-17/W-NOISE17.md): still OFF. On against off, live, on the deployed build
+// (NOISE by the harness env): it removed no false «أعِد» on his ordinary recitation (his 18 slip clips: 5 played with
+// it on, 2 off; his session of 11-09 23:10: the same four) and caught 10 of his 17 slips against 14 on one pass. In
+// salat it took away the false fath inside the Fatiha of his quiet Fajr of 12-07 (0 of 4 runs against 3 of 3) and
+// gave one after the Fatiha's last words on 11-10 (4 of 5 runs against 0 of 4). His «افتح» of 11-27 20:57 came no
+// later (the right words within 2 s in 16 of 20 runs against 12 of 20). What would turn it on is in that report.
 export const NOISE = {
   on: false,
   // His own level: a slow log-average of the loud frames from the third in a row on (a knock teaches nothing), about
