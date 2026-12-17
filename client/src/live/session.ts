@@ -437,6 +437,9 @@ const UNWRITTEN = '(كلامٌ لم يُكتب)'; // his line on the screen when
 const BACK_AYAT = 5; // ayat kept behind his place when a range is opened where he goes on from
 const TURN_HOLD_MS = 10000; // a page turned this soon after words followed off the page shown: his place stays (openAt)
 const SLIP_REFUSED_MS = 60000; // a place refused as his slip stays refused this long, unless his own words ask for it
+// Back in the surah he left mid-ayah for another surah's ayah (opened on his words), this soon after: read past the rest
+// of the ayah he left, it is a skip, «أعِد» (I1 #23, 12-07 01:08:45; RETURN17). Later, it is a new start.
+const RETURN_MS = 60_000;
 // His words name a place or ask for a move (what backs the model's `announced`: announceBacked)
 const PLACE_ASKED = /(^| )(سوره|السوره|ايه|الايه|صفحه|الصفحه|جزء|الجزء|حزب|الحزب|انتقل|ننتقل|انتقال|اذهب|افتح|نرجع|رقم)( |$)/;
 const REDO_HOLD_MS = 20000; // after «أعد» he repeats from his place: an unannounced open_mushaf elsewhere is the slip itself
@@ -1072,6 +1075,9 @@ export class RecitationSession {
   private typedAt = 0; // a request typed or tapped on the screen (say): its words are his own, no transcript's
   private redoAt: { k: number; of: Ayah[]; at: number; hits: number; m: ReturnType<PositionTracker['mark']> } | null = null; // the word the last played «أعد» sent him back to (answersRedo)
   private leftOutSaid = ''; // the left-out phrase last written to the events (once per phrase)
+  // the ayah he left unfinished (words of it behind him: `word`) when another surah was opened on his own
+  // recitation of its ayah (`opened`, the range `of`): his return past its rest is a skip (backPastLeft, RETURN_MS)
+  private leftFor: { ayah: Ayah; word: number; recited: boolean; at: number; opened: Ayah; of: Ayah[]; heard: string[] } | null = null;
   private slipRefused: { s: number; from: number; at: number } | null = null; // the surah an open_mushaf was last refused as his slip into, and the surah he was in
   private openAsked: { s: number; at: number } | null = null; // on the page: the surah the teacher was told to ask about before opening it
   private madeUpCall: { tool: string; at: number } | null = null; // on the page: the last tool call not run as a request nobody made
@@ -3077,8 +3083,12 @@ export class RecitationSession {
   /** What he said since the last generation begins with the first three words of the ayah the teacher has just opened. */
   private saidOpenedHead(): boolean {
     const at = this.current;
-    if (!at || !this.heardText) return false;
-    const x = this.deps.mushaf.quran.find((y) => y.s === at.s && y.a === at.a);
+    return !!at && this.saidHeadOf(this.deps.mushaf.quran.find((y) => y.s === at.s && y.a === at.a));
+  }
+
+  /** What he said since the last generation begins with the first three words of ayah `x`. */
+  private saidHeadOf(x: Ayah | undefined): boolean {
+    if (!x || !this.heardText) return false;
     let said = notAyahWords(normalizeTranscript(this.heardText).split(' ').filter(Boolean));
     if (said.slice(0, 4).join(' ') === 'بسم الله الرحمن الرحيم') said = said.slice(4);
     const head = normalizeTranscript(x?.c ?? '').split(' ').filter(Boolean).slice(0, 3);
@@ -4125,7 +4135,9 @@ export class RecitationSession {
           // (and with his place confirmed: a slip there is recorded as one (twinOf), a new place begun at an ayah's first
           // word is followed (findPlace, freshMove); 12-05 03:21)
           [this.hitsBefore, this.chunkNow] = [before.hits, ayahWords];
-          if (ayahWords.trim() && !talkBack && (this.praying || !this.exam)) this.findPlace(ayahWords, before.matched);
+          if (ayahWords.trim() && !talkBack && this.leftFor && this.backPastLeft(ayahWords)) {
+            // (back in the surah he left, past the rest of his ayah: his place is there again, and the «أعِد» asked)
+          } else if (ayahWords.trim() && !talkBack && (this.praying || !this.exam)) this.findPlace(ayahWords, before.matched);
           [this.hitsBefore, this.chunkNow] = [null, ''];
         }
         // his words read at his place again: the slip into the similar passage is over (what was heard of it too)
@@ -5165,7 +5177,7 @@ export class RecitationSession {
   /** His place is `at` now, read from `words` (findPlace, guessPlace); `fresh`: the stretches the next «أعِد» judges
    *  begin there (also when nothing of his was followed before). The teacher gets the place's text. `before`: his words
    *  said before `words` (findPlace only), judged at his first place as a slip at the ayah's head (wrongHead, X18). */
-  private placeAt(at: Ayah, words: string[], fresh: boolean, before?: string[]) {
+  private placeAt(at: Ayah, words: string[], fresh: boolean, before?: string[], back?: { word: number; note: string }) {
     const m = this.deps.mushaf;
     this.guess = null;
     const range = rangeFrom(m.quran, at.s, at.a, 3);
@@ -5174,9 +5186,10 @@ export class RecitationSession {
     const none = !this.tracker.matched; // (no word of his followed before: his first place)
     this.tracker.setRange(range, false, m.diffs);
     this.tracker.strict = this.praying;
+    if (back) this.tracker.startAt(at, back.word); // (back where he left the ayah: backPastLeft)
     const m0 = this.tracker.mark(), reached = this.tracker.reached;
     const h0 = this.tracker.hits.length;
-    this.tracker.feed(words.join(' ') + ' ');
+    if (words.length) this.tracker.feed(words.join(' ') + ' ');
     // (his first words, said where the ayah's own were due, none of them: a slip, the teacher told so with the text)
     const slip = none && before ? this.headSlip(before, m0, h0) : null;
     // ...and so his first place, found from his words (W18 12-05: placed at 4:165 from «لكن الله يشهد بما أنزل إليك»,
@@ -5204,7 +5217,7 @@ export class RecitationSession {
     const ref = formatReference(range, m.surahs, m.diffs, riwayaOf(m.key).short);
     this.refUntil = range.length - 1;
     const who = this.praying ? 'المصلي' : 'القارئ';
-    this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: ${who} يقرأ الآن من سورة ${name}، الآية ${at.a}. هذا نصّها المرجعي فاحكم به${slip ? `. ${slipNote(slip)})` : '، ولا تقل شيئاً الآن.)'}\n${ref}` } });
+    this.send({ realtimeInput: { text: `${back ? back.note : `(ملاحظة آلية من التطبيق: ${who} يقرأ الآن من سورة ${name}، الآية ${at.a}. هذا نصّها المرجعي فاحكم به${slip ? `. ${slipNote(slip)})` : '، ولا تقل شيئاً الآن.)'}`}\n${ref}` } });
   }
 
   /** The tracker follows the expected answer, so a fath (asked, or after a long stop) comes from it and not from
@@ -5423,6 +5436,51 @@ export class RecitationSession {
       out.push({ t: (o.includes('بسم') ? all : all.slice(2)).join(' '), ok: true }); // the tail alone: its two words
     }
     return out;
+  }
+
+  /** His words, not followed at the place opened for another surah's ayah he recited in the middle of one of his own
+   *  (leftFor), read on in order in the surah he left, after the ayah he left unfinished: he came back and left out its
+   *  rest (12-07 01:08:45: «…وهديناه | قل أعوذ برب الفلق», 113:1 opened announced, then «فلا اقتحم العقبة», 90:11, and
+   *  «النجدين» never said; the 11-21 build placed him at 90:11 in silence, the 12-16 code followed nothing: I1 #23). His
+   *  place is the ayah he left again, at the word he left it, and the teacher is told to say «أعِد» (as reportSkip does).
+   *  Back inside that ayah (its rest, or its head again), nothing is said and findPlace places him as before. It runs on
+   *  his words as they come in, before the teacher's answer to them: no «أعِد» or fath waits for it. */
+  private backPastLeft(chunk: string): boolean {
+    const left = this.leftFor, m = this.deps.mushaf;
+    if (!left || !m) return false;
+    const c = this.tracker.ayahAt(this.tracker.reached - 1); // (the last word of his followed at the place opened)
+    // (a minute on, his place moved since (another open, a page, a placing), or he read on in the surah opened past the
+    // ayah opened: he went there)
+    if (Date.now() - left.at > RETURN_MS || this.tracker.ayat !== left.of || this.praying || this.exam || (c && c.id > left.opened.id)) {
+      this.leftFor = null;
+      return false;
+    }
+    // (he recited the ayah opened: its head was in his words at the call, or words of it are followed since)
+    if (!left.recited && !this.tracker.matched) return false;
+    left.heard = notAyahWords([...left.heard, ...normalizeTranscript(chunk).split(' ').filter((w) => w.length >= 2)]).slice(-12);
+    const t = new PositionTracker();
+    t.setRange(rangeFrom(m.quran, left.ayah.s, left.ayah.a, 2, 6), false, m.diffs);
+    t.startAt(left.ayah, left.word);
+    const k0 = t.at();
+    let k1 = k0;
+    while (t.ayahAt(k1)?.id === left.ayah.id) k1++;
+    t.feed(left.heard.join(' ') + ' ');
+    const h = t.hits;
+    // three of his words or more read there one after the other, in order (a word or two tell nothing)
+    let run = h.length ? 1 : 0;
+    for (let i = 1, n = 1; i < h.length; i++) run = Math.max(run, (n = h[i] === h[i - 1] + 1 ? n + 1 : 1));
+    if (run < 3 || !t.onTrack || h.some((k, i) => i > 0 && k <= h[i - 1])) return false;
+    this.leftFor = null;
+    const to = t.ayahAt(h[0]);
+    if (!to || to.id <= left.ayah.id) return false; // back in the ayah he left: no skip
+    const rest = t.printed(k0, k1).replace(/\s*[٠-٩]+$/, '');
+    const name = m.surahs.find((x) => x.no === left.ayah.s)?.name_ar ?? '';
+    const other = m.surahs.find((x) => x.no === left.opened.s)?.name_ar ?? '';
+    const more = to.id - left.ayah.id > 1 ? ` والآيات بعدها إلى الآية ${to.a - 1}` : '';
+    this.ev.onEvent(`back in ${to.s}:${to.a} past the rest of ${left.ayah.s}:${left.ayah.a} («${rest}»), ${Math.round((Date.now() - left.at) / 1000)}s after he left it for ${left.opened.s}:${left.opened.a}: his place ${left.ayah.s}:${left.ayah.a} again, «أعِد» asked`);
+    const note = `(ملاحظة آلية من التطبيق: خرج القارئ في وسط الآية ${left.ayah.a} من سورة ${name} إلى سورة ${other}، ثم رجع إلى سورة ${name} فقرأ من الآية ${to.a} وترك بقية الآية ${left.ayah.a} («${rest}»)${more}. قل له «أعِد» الآن كما تنبّهه على أي خطأ (دون أن تقرأ له شيئاً). موضعه الآية ${left.ayah.a} من سورة ${name}: هذا نصّها المرجعي فاحكم به.)`;
+    this.placeAt(left.ayah, left.heard, true, undefined, { word: left.word, note }); // (his words followed past the rest: the «أعِد» names it)
+    return true;
   }
 
   private reportSkip({ from, to, moved }: { from: Ayah; to: Ayah; moved: boolean }) {
@@ -5653,6 +5711,14 @@ export class RecitationSession {
             response = { result: formatReference(before ? rangeFrom(m.quran, cur.s, cur.a) : range, m.surahs, m.diffs, riwayaOf(m.key).short) };
           } else if (range.length) {
             if (announced) this.endLesson('he recites');
+            // He leaves an ayah unfinished for another surah's ayah, recited, and the teacher opens it (12-07 01:08:45:
+            // «…وهديناه | قل أعوذ برب الفلق», 113:1 opened announced on his words; in a 12-17 live run of that audio the
+            // call came with no `announced`, his words before it read there): where he left is kept, so that a
+            // return past its rest is caught as the skip it is (backPastLeft). Not in salat, nor in an exam, nor on his
+            // words asking for it. (`recited`: its head is in his words already; the call often comes on his voice before
+            // Google writes them, 12-17 live runs: then words of it followed at the place opened tell it, backPastLeft.)
+            const pos = this.tracker.position();
+            const leaving = !this.praying && !this.exam && cur && pos?.ayah === cur && pos.word > 0 && this.tracker.ayahAt(this.tracker.at())?.id === cur.id && range[0].s !== cur.s && !isTalk(plain(`${this.you} ${this.heardText}`)) ? { ayah: cur, word: pos.word, recited: this.saidHeadOf(range[0]) } : null;
             this.anchor = null;
             this.twin = null;
             // (his words before it are a slip to name only at his first place, never in an exam: X28, Codex #2)
@@ -5664,6 +5730,7 @@ export class RecitationSession {
             const back = this.behind(range[0]);
             const i = m.quran.indexOf(range[0]);
             this.tracker.setRange(back ? [...m.quran.slice(i - back, i), ...range] : range, false, m.diffs);
+            this.leftFor = leaving ? { ...leaving, at: Date.now(), opened: range[0], of: this.tracker.ayat, heard: [] } : null;
             this.readSinceOpen = false; // (nothing read at the new place yet: stopPlace)
             if (back) this.tracker.startAt(range[0], 0);
             this.guess = null;
