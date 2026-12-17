@@ -593,6 +593,9 @@ const VOUCHED = /^(breath|followed|short|corrected|same breath|repeat|second ear
 // judge. The owner has not decided this trade: the stricter default (review R2 of 11-21, M3). `Infinity`: such a word is
 // read at every cut, whatever follows it (F's rule of 11-21).
 const HEAD_DIP_MS = 500;
+// «افتح» with no place known yet (fathNowhere): the teacher says this, and only this. The ring's own words while no place
+// is known («صوتك يصلني · لم أحدّد موضعك بعد», App.tsx): a fixed line of the app's, not a phrase of the model's.
+export const NO_PLACE_LINE = 'لم أحدّد موضعك بعد';
 const AFTER_CLIP_MS = 4000; // after the recorded fath the model may still whisper it: not played
 // The fath played over him and his words were lost (12-15 21:25 s3, 13.9–17.6 s: his loud «أنزله بعلمه والملائكة
 // يشهدون» under the clip, no line and no tracker step came of it, the clip ran on to his tap at 23 s; T1-sessions-1215
@@ -1007,6 +1010,7 @@ export class RecitationSession {
   private fath = new FathPlayer(() => this.outCtx, (w) => this.ev.onEvent(w));
   private fathClip = false; // the recorded fath is playing: the turn stays closed and the mic goes nowhere
   private fathClipEnd = 0;
+  private nowhereOf = -1; // (fathNowhere) the stretch whose «افتح» with no place was answered
   // (FATH_OVER) the frames of the clip playing now: ms since it began, mic/clip ratios, his frames, the last `keep` frames
   private over: { ms: number; ratios: number[]; his: boolean[]; frames: string[]; voiced: boolean[] } | null = null;
   private overCut = -2; // (FATH_OVER) cutCount when his voice stopped the last fath clip
@@ -3543,6 +3547,24 @@ export class RecitationSession {
     return { thin: '', open };
   }
 
+  /** «افتح» with no place known yet: no fath can be played, and the teacher, told by the prompt that the app plays it,
+   *  said nothing (12-15 21:24 s1: «افتح», then silence; he left at 9 s and started again: T1-sessions-1215 FAULTS #4).
+   *  The teacher says the fixed line NO_PLACE_LINE, once for the stretch (its words come in pieces). Not on a thin
+   *  stretch (thinFath: the transcription may have made the word up), nor in salat, nor over a recording. */
+  private fathNowhere() {
+    if (this.stopped || this.praying || this.fathClip || this.mushafAudio || this.myVoice) return;
+    const of = this.cutCount + (!this.closing && this.stretchVoiced > 0 ? 1 : 0);
+    if (this.nowhereOf === of) return;
+    this.nowhereOf = of;
+    const { thin } = this.thinFath();
+    if (thin) {
+      this.ev.onEvent(`fath asked with no place known (${thin}): nothing said`);
+      return;
+    }
+    this.ev.onEvent(`fath asked with no place known: «${NO_PLACE_LINE}»`);
+    this.send({ realtimeInput: { text: `(ملاحظة آلية من التطبيق: طلب القارئ الفتح، ولم يحدّد التطبيق موضعه بعد، فلم يفتح عليه. قل هذه الجملة وحدها كما هي، ثم اسكت: «${NO_PLACE_LINE}»)` } });
+  }
+
   /** The thin stretch's «افتح» is played only when the second ear, which heard the same stretch, wrote a request for
    *  the fath too (its words are waited for, EAR_WAIT_MS at most). Nothing from it, or other words: the transcription
    *  made the word up, nothing is played, and he may say it again. */
@@ -4231,14 +4253,15 @@ export class RecitationSession {
         // «افتح»: the exact words come from the app, so the teacher never says them from memory
         // up to 4 words, or up to 8 when none of them is recitation («لا لا، افتح بعد ذلك» was missed, 2026-11-02 21:10)
         const youWords = plain(this.you).trim().split(/\s+/).length;
-        if (FATH_ASKED.test(plain(this.you).trim()) && !SCREEN_ASKED.test(plain(this.you).trim()) && (youWords <= 4 || (youWords <= 8 && this.tracker.matched === this.youMatched)) &&
-            (this.tracker.at() > 0 || this.exam)) {
-          const { thin, open } = this.thinFath();
-          if (thin) void this.fathIfHeard(thin, open);
-          else {
-            this.lapseSent = false;
-            this.askFath('طلب القارئ الفتح');
-          }
+        if (FATH_ASKED.test(plain(this.you).trim()) && !SCREEN_ASKED.test(plain(this.you).trim()) && (youWords <= 4 || (youWords <= 8 && this.tracker.matched === this.youMatched))) {
+          if (this.tracker.at() > 0 || this.exam) {
+            const { thin, open } = this.thinFath();
+            if (thin) void this.fathIfHeard(thin, open);
+            else {
+              this.lapseSent = false;
+              this.askFath('طلب القارئ الفتح');
+            }
+          } else this.fathNowhere();
         }
         // talk, not recitation: under half its words followed (a stray «ما» or «قلت» is in the mushaf too)
         const talk = this.tracker.matched - this.youMatched <= Math.floor(youWords / 2);
