@@ -4403,10 +4403,10 @@ export class RecitationSession {
             }
           } else if (FATH_ONLY.test(plain(this.you).trim()) && !this.tracker.current()) this.fathNowhere();
         }
-        // (RV17 F1) «افتح» came first, and more words of the same stretch follow («افتح سورة الملك»): a request to open
-        // a place, the model's to answer with open_mushaf. The fixed no-place line waiting for the stretch to settle is
-        // not sent.
-        if (this.nowhereWait && this.nowhereWait.of === this.stretchOf() && !FATH_ONLY.test(plain(this.you).trim())) {
+        // (RV17 F1) «افتح» came first, and more words follow within NOWHERE_SETTLE_MS («افتح سورة الملك», in this
+        // stretch or the next): a request to open a place, the model's to answer with open_mushaf. The fixed no-place
+        // line waiting for them is not sent.
+        if (this.nowhereWait && !FATH_ONLY.test(plain(this.you).trim())) {
           clearTimeout(this.nowhereWait.timer);
           this.nowhereWait = null;
         }

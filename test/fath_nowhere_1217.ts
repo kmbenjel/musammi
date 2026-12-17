@@ -63,6 +63,16 @@ for (const said of ['افتح سورة الملك', 'افتح سورة البق�
   check('RV17 F1: «افتح» + « سورة الملك» in two pieces: no fixed line', !notes.some((n) => n.includes(`«${LINE}»`)), events);
 }
 {
+  // …nor when the rest comes as the next stretch, within NOWHERE_SETTLE_MS
+  const { s, notes, say, events } = session();
+  say('افتح');
+  s.closing = false;
+  s.stretchVoiced = 300; // (the turn reopened, and he speaks on)
+  say('سورة الملك');
+  await settle();
+  check('RV17 F1: «افتح», then «سورة الملك» as the next stretch: no fixed line', !notes.some((n) => n.includes(`«${LINE}»`)), events);
+}
+{
   // a known place on an ayah's first word (at() = 0, nothing kept behind): no false «I have not found your place»
   const { s, notes, say, events } = session({ resume: { s: 67, a: 1, w: 0 } });
   check('resumed at 67:1 w0: at() is 0 but the place is known', s.tracker.at() === 0 && !!s.tracker.current(), s.tracker.at());
