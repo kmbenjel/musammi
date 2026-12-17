@@ -72,6 +72,39 @@ export interface FirstHearing {
   near?: { k: number; said: string }[];
 }
 
+/** G5 step 4 (12-15 §4.2; VETO17 12-17): the second ear's line read as G5's ear-detector (det.py `eq`) reads it.
+ *  `detector`: a word of its window that the strict reading found nowhere is taken for the mushaf's word in three
+ *  spellings that are the transcription's or the cut's doing, never his (detectorSpelling); and a single head word of
+ *  the window that neither hearing wrote is no word «not read» when the ear's own earlier reading of that audio holds
+ *  it between the word before it and this window's words (I1 #29, the «passed over» rule). The wait for the ear's
+ *  words is the one the app already has (session.ts EAR_WAIT_MS, 0.5 s): nothing here waits. */
+export const EAR_VETO = { detector: true };
+// det.py TANWIN_T: what a ta marbuta with its tanwin run into the next word is written as («ائمتي يهدون» for «أئمةً يهدون»)
+const TANWIN_T = new Set(['ت', 'تي', 'تن', 'تم', 'تو', 'تا']);
+const foldSeat = (w: string) => w.replace(/ا/g, '').replace(/[ؤ]/g, 'و').replace(/[ئ]/g, 'ي').replace(/ء/g, '');
+
+/** Is `said`, a word of the ear's window that its strict reading found nowhere, the mushaf's word `own` (letters only;
+ *  `hafs`: Hafs's form of it where Warsh reads otherwise) as the transcription or the cut writes it? Never Hafs's form:
+ *  a Warsh word said as Hafs reads it is his slip («وتوكل» for «فتوكل»). `head`: the window's first word; `firstOwn`:
+ *  the first hearing wrote the mushaf's word there; `firstHead`: the first hearing's own first word of that audio.
+ *  - the tanwin run into the next word (only where the first hearing wrote the word as the mushaf has it: «رحمتي» for
+ *    «رحمةً» could be his «ورحمتي»): r84 «ائمتي» for 32:24 «أئمة», 4 of G5's 20 false «أعِد»;
+ *  - the head word's first letter lost where the ear's audio began, as the first hearing wrote it too: r19 «توكل» for
+ *    26:216 (Warsh) «فتوكل» at the clip's first second (2 of 20);
+ *  - the same word begun twice and written as one, the head of the word said again («واويجعلكم» for «ويجعلكم»: «وا…
+ *    ويجعلكم»; f5-amman, the false «أعِد» of his own 11-29 session). Not «وقال» for «قال»: the letters before are no
+ *    head of the word. */
+export function detectorSpelling(said: string, own: string, hafs: string, head: boolean, firstOwn: boolean, firstHead: string): boolean {
+  if (!said || !own) return false;
+  const fs = foldSeat(said), fo = foldSeat(own);
+  if (hafs && (said === hafs || fs === foldSeat(hafs))) return false;
+  if (firstOwn && own.length >= 3 && own.endsWith('ه') && said.length > own.length - 1 && foldSeat(said.slice(0, own.length - 1)) === foldSeat(own.slice(0, -1)) && TANWIN_T.has(said.slice(own.length - 1))) return true;
+  if (!head) return false;
+  if (fs.length >= 3 && fo.length === fs.length + 1 && fo.endsWith(fs) && said === firstHead) return true;
+  const extra = fs.length - fo.length;
+  return fo.length >= 3 && extra >= 1 && extra <= 2 && fs.endsWith(fo) && fo.startsWith(fs.slice(0, extra));
+}
+
 const COVER = 0.7; // the second transcript must hold this share of the words the first one wrote
 // What is said before a surah and is no word of it: the transcript writes it with the stretch, and each of its words
 // counted as a word said in the first word's place.
@@ -147,7 +180,7 @@ export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard:
       if (rest.length >= 2) said = rest;
     }
   }
-  let x = read(said);
+  let x: ReturnType<typeof read> & { relaxed?: string } = read(said);
   // The window opens inside a word: what is left of it comes back as a word of its own, which fits nowhere and counted as
   // a word said in the due word's place (2026-11-19 21:08, 410 s: «…مما | يعملون | فنجيناه وأهله» read right, the ear
   // wrote «ما يعملون فنجيناه واهله», the «ما» of «مما», and its verdict was «not read: «يَعْمَلُونَ»»; 22:13, 14 s: «في السوء…»
@@ -177,6 +210,33 @@ export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard:
       x = y;
       break;
     }
+    // (EAR_VETO.detector, I1 #29: the same with ONE head word neither hearing wrote, when its own earlier reading is the
+    // witness: w27 29:11 (Warsh) «…للذين آمنوا اتبعوا سبيلنا ولنحمل» at one cut, «سبيلنا ولنحمل خطاياكم» at the next, the first
+    // hearing «سبيلنا»: «not read: «اُ۪تَّبِعُواْ»», a false «أعِد» in 2 of 5 runs)
+    if (x.r.brk === at && EAR_VETO.detector && !own.has(at) && late.has(at)) {
+      const y = read(said, at + 1);
+      if (y.r.brk < 0 && !y.r.broke) x = { ...y, relaxed: `«${y.t.printed(at, at + 1)}» heard at the cut before` };
+    }
+  }
+  // (EAR_VETO.detector: a word found nowhere that is the mushaf's word as the transcription or the cut writes it,
+  // detectorSpelling; read again with the mushaf's word in its place, three words at most)
+  if (x.r.brk >= 0 && !how.strict && EAR_VETO.detector) {
+    let words = [...said];
+    const notes: string[] = [];
+    for (let n = 0; n < 3 && x.r.brk >= 0; n++) {
+      const k = x.r.brk;
+      const s = x.t.saidFor(x.m, k);
+      if (!s) break;
+      // (its place among the words read: as the tracker counts them, else the same word after the same word)
+      const i = words[s.i] === s.said ? s.i : words.findIndex((w, j) => w === s.said && (j === 0 ? !s.before : words[j - 1] === s.before));
+      const own = x.t.plainAt(k);
+      if (i < 0 || !detectorSpelling(s.said, own, x.t.hafsPlainAt(k), i === 0, !!first.own?.includes(k), first.head ?? '')) break;
+      words = words.map((w, j) => (j === i ? own : w));
+      notes.push(`«${s.said}» for «${x.t.printed(k, k + 1)}»`);
+      const y = read(words);
+      if (y.r.brk >= 0 && y.r.brk <= k) break; // (no further on: the word was not what kept it)
+      x = { ...y, relaxed: notes.join(', ') };
+    }
   }
   const { t, m, r } = x;
   if (r.brk >= 0) return no(`not read: «${t.printed(r.brk, r.brk + 1)}»`);
@@ -193,7 +253,7 @@ export function secondOpinion(ayat: Ayah[], diffs: HafsDiffs, at: number, heard:
   // «وإنا لنظنك», «followed», and the «أعِد» was dropped; J5 M5).
   const both = t.longerSince(m).find((n) => first.near?.some((f) => f.k === n.k && f.said === n.said));
   if (both) return no(`both hearings have «${both.said}» for «${t.printed(both.k, both.k + 1)}»`);
-  return { right: true, why: r.broke ? 'corrected' : 'followed', words: said.length };
+  return { right: true, why: (r.broke ? 'corrected' : 'followed') + (x.relaxed ? ` (read as the detector reads it: ${x.relaxed})` : ''), words: said.length };
 }
 
 const WS_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=';

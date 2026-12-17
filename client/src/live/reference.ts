@@ -1823,6 +1823,26 @@ export class PositionTracker {
     return this.words[k]?.w ?? '';
   }
 
+  /** Since the mark: the word said where the mushaf's word k was due and not read as the mushaf has it (one followed
+   *  there only loosely, or one that fits nowhere said in its place), its place among the words said since the mark, and
+   *  the word said before it. null: none (word k was passed over, or read right). ear.ts detectorSpelling. */
+  saidFor(m: { at?: number; trail?: number }, k: number): { said: string; i: number; before: string } | null {
+    const from = m.trail ?? this.trail.length;
+    let due = m.at ?? this.ptr;
+    for (let i = from; i < this.trail.length; i++) {
+      const x = this.trail[i];
+      if ((x === k && this.loose.has(i)) || (x < 0 && due === k && this.said[i]))
+        return { said: this.said[i] ?? '', i: i - from, before: i > from ? this.said[i - 1] ?? '' : '' };
+      if (x >= 0) due = x + 1;
+    }
+    return null;
+  }
+
+  /** The mushaf's word k as Hafs reads it, letters only, where this riwaya reads it otherwise (farsh); '' elsewhere. */
+  hafsPlainAt(k: number): string {
+    return this.words[k]?.h ?? '';
+  }
+
   /** Since the mark: the words he said that were followed nowhere, each with the word of the mushaf due when it was said
    *  (the one after the last word followed before it) and the word he said just before it. The second ear's reading is
    *  held against these where one is a similar ayah's own word (session.ts earOpinion). */
