@@ -52,7 +52,7 @@ export class FathPlayer {
   private heads = new Map<string, Promise<{ id3: number; bps: number }>>();
   private pieces = new Map<string, Promise<Piece | null>>(); // url:from:to → the decoded range
   private order: string[] = [];
-  private current: { src: AudioBufferSourceNode; done: () => void } | null = null;
+  private current: { src: AudioBufferSourceNode; done: () => void; buffer?: AudioBuffer; offset?: number; at?: number; duration?: number; gain?: number } | null = null;
   // Every stop() counts here, and a play() whose piece is still being fetched or decoded (`loading`) plays nothing when a
   // stop came meanwhile. Before, a stop in that time found no clip to stop and the clip started after it: a tap on the
   // orb, the riwaya sheet opened (hold), the switch to the mushaf page, while a fath not prefetched (28 times in the
@@ -198,10 +198,34 @@ export class FathPlayer {
         resolve();
       };
       src.onended = done;
-      this.current = { src, done };
+      this.current = { src, done, buffer: piece!.buffer, offset, at: ctx.currentTime, duration, gain };
       src.start(0, offset, duration);
     });
     return true;
+  }
+
+  /** The clip's own level as it leaves for the speaker: the loudest and the quietest 100 ms (RMS × its gain) of its last
+   *  `back` seconds played, read from its decoded samples; [0, 0] when nothing sounds (or the buffer has no samples to
+   *  read). The session tells his voice from the clip's echo with it (FATH_OVER): the echo follows this level, his voice
+   *  does not. */
+  level(back = 0.3): [number, number] {
+    const c = this.current, ctx = this.ctx();
+    const sr = c?.buffer?.sampleRate;
+    if (!c || !ctx || !c.buffer || !sr || typeof c.buffer.getChannelData !== 'function' || c.at === undefined) return [0, 0];
+    const t = Math.min(ctx.currentTime - c.at, c.duration ?? 0);
+    if (!(t > 0)) return [0, 0];
+    const ch = c.buffer.getChannelData(0);
+    let best = 0, least = Infinity;
+    for (let w = Math.max(0, t - back); w < t; w += 0.1) {
+      const a = Math.floor(((c.offset ?? 0) + w) * sr), b = Math.min(ch.length, Math.floor(((c.offset ?? 0) + Math.min(t, w + 0.1)) * sr));
+      let sum = 0, n = 0;
+      for (let i = Math.max(0, a); i < b; i += 4, n++) sum += ch[i] * ch[i]; // (every 4th sample: a level, not a measure)
+      if (!n) continue;
+      best = Math.max(best, Math.sqrt(sum / n));
+      least = Math.min(least, Math.sqrt(sum / n));
+    }
+    const k = c.gain ?? 1;
+    return [best * k, Number.isFinite(least) ? least * k : 0];
   }
 
   /** (done() is what resolves play(): it clears `current` itself. It used to be cleared first, so done() took the clip for
