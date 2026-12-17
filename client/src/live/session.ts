@@ -396,6 +396,24 @@ const PROBE_VOICE_MS = 10_000, PROBE_WORDS = 4;
 // of Shu'ba read to the Warsh teacher, which never said «أعِد»: mute too).
 const MUTE_CUTS = 20, MUTE_MS = 120_000, MUTE_TRIES = 2;
 const FIRST_TALK_MS = 6000;
+// Speed knobs (P4 «For the lead», 12-17). earlyCut: until a word of his has been followed in the mushaf (he is not placed
+// yet), a stretch that holds FIRST_VOICE_MS of his voice is cut at its first breath of a recitation pause (300 ms), also
+// after the model's first answer. 12-07 00:34 («انتظار طويل»): his greeting answered, then 80:1-7 recited for 14 s with
+// two 400 ms breaths and no quiet of 500 ms, so nothing was cut, written or judged until 24-26 s (FIRST_TALK_MS's 500 ms
+// dip, which held only until the first server message, would not have cut it either). With it, the cut falls at his
+// breath at ~18 s. Its voice is counted, not the stretch's time: a request said after a silence is not cut for it. Off:
+// as before. A spoken request with more than 6 s of voice may be cut at a breath.
+const FIRST_VOICE_MS = 6000;
+// earlyReopen: Google has acknowledged the cut (ACTIVITY_END) and the stretch was followed word for word, so that every
+// guard would mute a «أعِد» on it («breath», «followed»): the turn reopens at once instead of waiting up to 1.5 s for an
+// answer that would be muted or none at all (P4: 40 % of cuts reopen on that timer, mic held ~1.7 s). The answer not
+// begun is dropped by the activityStart; nothing the app would play is lost. Off: the 1.5 s timer or the answer's end.
+// OFF by default (W-SPEED17, 12-17 live pairs): holds fell as planned and no «أعِد» was lost, but his «افتح» said in a
+// stretch begun by an early reopen went unwritten in 8 of 10 runs (p19 5 of 5, p20 3 of 5) against 4 of 10 with the
+// deployed timing (p19 1 of 5, p20 3 of 5), so the recorded fath did not play; and the model spoke more over him
+// («أحسنت» on r49 in 2 of 2 runs, an invitation, its English plan, twice the ayah he had just read). Turn it on only
+// after those are understood.
+export const SPEED = { earlyCut: true, earlyReopen: false };
 const UNHEARD_CUTS = 4; // stretches cut and sent with no word back since: the mic is not reaching Google
 // …stretches that held his voice: UNHEARD_HIS_MS of it at UNHEARD_HIS of his own level or over (any voice while that is
 // not known). Four cuts of near silence (12-15 21:25, 57-68 s, lvl ≤ 0.005, mic max 0.034, his level 0.050) put
@@ -2630,6 +2648,8 @@ export class RecitationSession {
     // Before anything was heard he may talk or recite: talk pauses, but a stretch is cut at its first 500 ms dip after
     // 6 s, not 20 (11-09 campaign: every cold start's first transcript came at ~20 s, isti'adha, basmala and ayat in one)
     this.seg.talkMaxMs = this.lastAliveAt || this.reciting ? 0 : FIRST_TALK_MS;
+    // (SPEED.earlyCut: until he is placed, 6 s of his voice in a stretch, then his first breath ends it)
+    this.seg.talkVoiceMs = SPEED.earlyCut && !this.everFollowed ? FIRST_VOICE_MS : 0;
     // A long answer is playing: its echo must not open or close a stretch. A short remark («أعد») is not concerned,
     // so recitation over it is judged at once.
     const deaf = this.longAnswer();
@@ -3081,6 +3101,17 @@ export class RecitationSession {
     if (TALK.test(p) || REQUEST.test(p) || ASKING.test(p) || FATH_ASKED.test(p) || ASKS_NEXT.test(p) || ASKS_STEM.test(p) || QUESTION_OF.test(p)) return false;
     const { heard, matched } = open ? { heard: this.heardOf(this.you), matched: this.tracker.matched - this.youMatched } : this.lastYouCount;
     return heard >= 3 && matched >= heard - 1;
+  }
+
+  /** passageDone() without its clearing of a passage he has read past (followedThrough only asks). */
+  private passageEnds(): boolean {
+    const p = this.passage, t = this.tracker;
+    if (!p) return false;
+    const began = t.ayahAt(t.hits[t.ayat === p.of ? p.hits : 0] ?? -1);
+    const to = passageEnd(p, began?.a);
+    const last = t.ayahAt(t.at() - 1), ahead = t.ayahAt(t.at() + 1);
+    if (to === undefined || !began || !last || last.s !== began.s) return false;
+    return last.a === to && (!ahead || ahead.s !== last.s || ahead.a > to);
   }
 
   /** He has come to the end of the passage he said he would recite («سأقرأ من الآية 1 إلى 10», «سأقرأ خمس آيات»: passage.ts):
@@ -3884,6 +3915,29 @@ export class RecitationSession {
     return how;
   }
 
+  /** SPEED.earlyReopen: the turn is closed, Google acknowledged the cut, and the stretch just cut (with the one before
+   *  it, which a lagging reply judges too: guardFrom) was read right or followed word for word: the guards would mute a
+   *  «أعِد» on it as «breath» or «followed», whatever the second ear says. Not while anything else is awaited or playing
+   *  (a tool, a note, a fath, a recording, an answer already begun), nor in salat, a lesson or an exam, nor at a
+   *  surah's end or with a phrase left out behind him (leftOut: its «أعِد» is played). '' = wait as before. */
+  private followedThrough(): string {
+    if (!this.closing || !this.ready || this.switching || this.praying || this.exam || this.lesson) return '';
+    if (this.afterTool || this.toolPending || this.fathPending || this.fathClip || this.mushafAudio || this.myVoice) return '';
+    if ((this.gen && !this.gen.ended) || this.playing.length || this.noteTurnUntil > Date.now() || this.lapseHold) return '';
+    if (this.dataAsk && Date.now() - this.dataAsk.at < DATA_ASK_MS) return '';
+    // (words of his written since the last answer: his voice that Google wrote nothing of may be a question; f13-chat)
+    if (!this.reciting || this.talkedLast || !this.cuts.at(-1)?.wrote || this.heardWords < 1) return '';
+    // (a surah read to its last two words, or the passage he named read to its end: its praise is left to the teacher,
+    // as praiseOverRecitation leaves it)
+    const t = this.tracker, next = t.ayahAt(t.at() + 1), last = t.ayahAt(t.at() - 1);
+    if (!next || !last || next.s !== last.s || this.passageEnds() || this.surahEnded() || this.leftOut()) return '';
+    // (nor where the prompt asks for «أحسنت»: he stumbled and read it again right, after a «أعِد» played or by himself,
+    // the stretches that praiseOverRecitation lets through: f13-chat 67 s, f14-ahsant 113 s in the pinned replays)
+    const g = this.guardFrom(), r = g ? t.since(g) : null;
+    if (Date.now() - this.redoPlayedAt < PRAISE_AFTER_REDO_MS || !r || r.broke || r.pass < r.words) return '';
+    return this.breathNotSlip() ? 'breath' : this.followedNotSlip() ? 'followed' : '';
+  }
+
   private reopen() {
     if (!this.closing || !this.ready || this.toolPending || this.switching || this.fathClip) return;
     // a data note is being answered: its turn first. This reopen comes back by itself when the wait is over, whoever
@@ -4136,6 +4190,16 @@ export class RecitationSession {
     if (msg.voiceActivity?.type === 'ACTIVITY_END' && this.closing && !this.fathPending) {
       clearTimeout(this.idleTimer);
       this.idleTimer = setTimeout(() => this.reopen(), 1500);
+      // (once this message is handled; the stretch's transcript came before its ack in every logged live run)
+      if (SPEED.earlyReopen) {
+        const turn = this.turnNo;
+        setTimeout(() => {
+          const why = turn === this.turnNo ? this.followedThrough() : '';
+          if (!why) return;
+          this.ev.onEvent(`reopen at once: ${why}`);
+          this.reopen();
+        }, 0);
+      }
     }
     if (msg.toolCall?.functionCalls) {
       this.quietCut = false; // (an answer that calls a tool may be cut short by the tool's own answer: genBegins)

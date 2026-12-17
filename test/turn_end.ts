@@ -33,8 +33,11 @@ function advance(ms: number) {
   now = to;
 }
 
-const { RecitationSession } = await import('../client/src/live/session');
+const { RecitationSession, SPEED } = await import('../client/src/live/session');
 (globalThis as any).WebSocket = { OPEN: 1 };
+// (these cases are the orders of the 1.5 s timer and the answers' ends; their stretches are read right, which
+// SPEED.earlyReopen reopens at once on Google's ACTIVITY_END: off here, early_reopen.ts has its cases)
+SPEED.earlyReopen = false;
 const R = 'client/public/riwayat/warsh/';
 const load = (f: string) => JSON.parse(readFileSync(R + f, 'utf8'));
 const mushaf = { key: 'warsh', quran: load('quran.json'), surahs: load('surahs.json'), diffs: load('diff.json'), toHafs: {} };

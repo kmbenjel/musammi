@@ -72,6 +72,8 @@ const { normalizeTranscript } = await import('../../client/src/utils/arabic');
 const { riwayaOf } = await import('../../client/src/live/riwayat');
 // NOISE='{"on":false}' (any of pauses.ts NOISE's fields): the segmenter's noise rules for this replay
 if (process.env.NOISE) Object.assign((await import('../../client/src/live/pauses')).NOISE, JSON.parse(process.env.NOISE));
+// SPEED='{"earlyCut":false,"earlyReopen":false}' (session.ts SPEED's fields): the speed knobs for this replay
+if (process.env.SPEED) Object.assign((await import('../../client/src/live/session')).SPEED, JSON.parse(process.env.SPEED));
 
 function loadRiwaya(k: string) {
   const dir = `${PUB}/riwayat/${k}/`;
